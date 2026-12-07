@@ -1,0 +1,121 @@
+// Page-side supervisor for the Rust/WASM engine.
+//
+// The Rust conversion is synchronous Wasm.  The deadline and termination live
+// here, not in the worker, so a stuck conversion can be stopped.  A healthy
+// worker is kept for the next conversion; a failed or cancelled one is
+// discarded.
+
+export class RustEngineError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "RustEngineError";
+  }
+}
+
+export class RustEngineCancelled extends Error {
+  constructor() {
+    super("The conversion was cancelled.");
+    this.name = "RustEngineCancelled";
+  }
+}
+
+let idle = null;
+
+export class RustEngine {
+  constructor(options = {}) {
+    this.timeoutMs = options.timeoutMs || 120_000;
+    this.worker = null;
+    this.pending = null;
+    this.attempt = 0;
+  }
+
+  ensure() {
+    if (!this.worker) {
+      this.worker = new Worker(new URL("./rust-worker.js", import.meta.url), {type: "module"});
+    }
+    return this.worker;
+  }
+
+  convert(bytes, timeoutMs = this.timeoutMs) {
+    const worker = this.ensure();
+    const attempt = ++this.attempt;
+    return new Promise((resolve, reject) => {
+      let timer = null;
+      let settled = false;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        this.pending = null;
+        fn(value);
+      };
+      const arm = (ms) => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          this.terminate();
+          finish(reject, new RustEngineError(`The Rust engine did not finish within ${ms} ms.`));
+        }, ms);
+      };
+      this.pending = {
+        reject: (reason) => {
+          this.terminate();
+          finish(reject, reason);
+        },
+      };
+      arm(timeoutMs);
+      worker.onmessage = ({data}) => {
+        if (data.attemptId !== undefined && data.attemptId !== attempt) return;
+        worker.onmessage = null;
+        worker.onerror = null;
+        if (data.type === "error") {
+          this.terminate();
+          finish(reject, new RustEngineError(data.message || "The Rust engine failed."));
+          return;
+        }
+        if (data.type === "result") {
+          finish(resolve, data);
+          return;
+        }
+      };
+      worker.onerror = (event) => {
+        this.terminate();
+        finish(reject, new RustEngineError(event.message || "The Rust engine stopped."));
+      };
+      worker.postMessage({bytes, attemptId: attempt}, [bytes.buffer]);
+    });
+  }
+
+  cancel() {
+    if (this.pending) this.pending.reject(new RustEngineCancelled());
+    this.terminate();
+  }
+
+  terminate() {
+    if (this.worker) {
+      this.worker.onmessage = null;
+      this.worker.onerror = null;
+      this.worker.terminate();
+      this.worker = null;
+    }
+    this.pending = null;
+  }
+}
+
+export function takeIdleEngine() {
+  const engine = idle;
+  idle = null;
+  return engine && engine.worker ? engine : new RustEngine();
+}
+
+export function keepIdleEngine(engine) {
+  if (!engine || !engine.worker) return;
+  if (idle) engine.terminate();
+  else idle = engine;
+}
+
+export function disposeIdleEngine() {
+  if (idle) {
+    idle.terminate();
+    idle = null;
+  }
+}

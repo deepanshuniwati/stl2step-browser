@@ -33,12 +33,20 @@ The full license texts are included with each package's source code at the links
 
 ## Browser runtime
 
-The browser version uses these separate runtime downloads. OCP, Open CASCADE,
-Python, NumPy and SciPy are also covered by the upstream notices above. The
-browser wheel uses the no-VTK build.
+The browser engine is Rust compiled to WebAssembly. It no longer loads
+Pyodide, Python, OCP.wasm or OCCT in the page. The desktop Auto mode still
+uses the Python/OCP engine listed above.
 
 | Software | Used for | License |
 |---|---|---|
-| [Pyodide 314.0.7](https://github.com/pyodide/pyodide/blob/314.0.7/LICENSE) | CPython, Wasm runtime and package loader | MPL-2.0 with third-party notices in the license file |
-| [OCP.wasm](https://github.com/yeicor/OCP.wasm/blob/master/LICENSE) | Browser build recipes for the OCP bindings and OCCT | MIT |
-| [cadquery-ocp-novtk-OCP.wasm 8.0.1.1.post202609241841](https://pypi.org/project/cadquery-ocp-novtk-OCP.wasm/8.0.1.1.post202609241841/) | Python bindings and compiled CAD libraries | OCP and OCCT licenses above |
+| [ogeom](https://github.com/gilbertorconde/ogeom-rs) 0.23.5 and its `ogeom-*` crates | Pure-Rust B-rep kernel, mesh-to-solid recognition, STEP/STL/3MF/OBJ/PLY I/O | LGPL-2.1-only (a derivative work of Open CASCADE Technology) |
+| [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) 0.2.130 | Rust-to-Wasm JavaScript bindings | MIT OR Apache-2.0 |
+| [serde_json](https://github.com/serde-rs/json) 1.0 | Conversion report JSON | MIT OR Apache-2.0 |
+| [nalgebra](https://nalgebra.org/) 0.35 | Linear algebra used by ogeom | Apache-2.0 |
+| [spade](https://github.com/Stoeoef/spade) 2.15 | Triangulation used by ogeom | MIT OR Apache-2.0 |
+| [wasm-bindgen-cli](https://github.com/rustwasm/wasm-bindgen) 0.2.130 (build only) | Generates the browser bindings | MIT OR Apache-2.0 |
+
+The full Rust dependency tree and exact versions are pinned in
+`rust/mesh-mix-engine/Cargo.lock`; each crate carries its own license text in
+the Cargo registry. The generated `web/rust-engine/` files are build output
+and are not source.

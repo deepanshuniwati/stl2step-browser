@@ -32,3 +32,7 @@ engine/mmm/_build.py
 /web/runtime/
 /.playwright-cli/
 /output/playwright/
+
+# Rust/WASM build output (rebuild with: python web/build_rust.py)
+/rust/*/target/
+/web/rust-engine/

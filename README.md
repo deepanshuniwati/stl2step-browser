@@ -17,7 +17,10 @@ It's made for real-world files, including messy ones: CAD exports, coarse OpenSC
 
 ## Browser MVP
 
-Convert STLs in Chrome with the same local Desktop Auto engine used by the desktop app. A browser-only planar mode also runs on the static server. See the [browser setup and verification](web/README.md).
+Convert STLs in Chrome with a Rust engine compiled to WebAssembly. The browser
+engine uses the pure-Rust `ogeom` B-rep kernel for mesh recognition, analytic
+surfaces and STEP I/O; Desktop Auto remains available as the native reference
+engine. See the [browser setup and verification](web/README.md).
 
 ## What's new in 3.0
 

@@ -20,29 +20,29 @@ async (page) => {
   const download = page.getByRole("link", {name: "Download STEP"});
   const results = [];
 
-  async function convertOne(input, savedAs) {
+  async function convertOne(input, savedAs, expected, check) {
     await picker.setInputFiles(input);
     const start = Date.now();
     await convert.click();
-    await status.filter({hasText: /faceted planar faces/}).waitFor({timeout: 300_000});
+    await status.filter({hasText: expected}).waitFor({timeout: 300_000});
     const elapsed = (Date.now() - start) / 1000;
     const text = await status.innerText();
     const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
     await file.saveAs("output/playwright/" + savedAs);
-    const info = await page.evaluate(() => ({
-      mode: window.meshMixLastResult?.mode,
-      metrics: window.meshMixLastResult?.metrics,
-      verdict: window.meshMixLastResult?.verdict,
-      timings: window.meshMixLastResult?.timings,
-    }));
-    if (!text.includes("Faceted fallback")) throw new Error("The faceted fallback was not named: " + text);
-    if (info.metrics?.mode !== "faceted") throw new Error("Expected faceted mode.");
-    results.push({input, elapsed, text, saved: file.suggestedFilename(), info});
+    const report = await page.evaluate(() => window.meshMixLastResult?.report);
+    check(report);
+    results.push({input, elapsed, text, saved: file.suggestedFilename(), report});
   }
 
-  // A cone and a torus are outside the analytic plane/cylinder revolved class.
-  await convertOne("output/playwright/cone.stl", "browser-any-cone.step");
-  await convertOne("output/playwright/torus.stl", "browser-any-torus.step");
+  // A cone and a torus must become analytic surfaces, not facets.
+  await convertOne("output/playwright/cone.stl", "browser-any-cone.step",
+    /3 CAD faces \(2 planes, 1 cone\)/, (report) => {
+      if (report?.cones !== 1 || report?.planes !== 2) throw new Error("Cone was not analytic.");
+    });
+  await convertOne("output/playwright/torus.stl", "browser-any-torus.step",
+    /1 CAD face \(1 torus\)/, (report) => {
+      if (report?.tori !== 1) throw new Error("Torus was not analytic.");
+    });
 
   if (unexpected.length) throw new Error("Unexpected browser requests: " + unexpected.join(", "));
   results.push("Only loopback GET requests observed.");

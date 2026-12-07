@@ -1,0 +1,176 @@
+//! Browser-native STL to STEP engine.
+//!
+//! The geometry kernel is `ogeom`, a pure-Rust B-rep kernel. Its
+//! `solid_from_mesh` recognises planes, cylinders, cones, spheres, tori,
+//! sweeps and fitted B-spline patches, which is the reverse-engineering step
+//! the desktop Python engine performs.
+
+use ogeom::algo::{MeshSolidOptions, solid_from_mesh, volume_properties};
+use ogeom::core::Tolerances;
+use ogeom::doc::Document;
+use ogeom::geom::SurfaceGeometry;
+use ogeom::io::stl;
+use ogeom::mesh::Deflection;
+use ogeom::topo::{ShapeType, explore_unique};
+use wasm_bindgen::prelude::*;
+
+/// Convert a binary or ASCII STL to STEP.
+///
+/// Returns the STEP bytes and a small JSON report. The caller must treat the
+/// report as untrusted text; it is generated here, not read from the file.
+pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
+    let tol = Tolerances::millimetres();
+    let stl_mesh = stl::read_with_quantum(bytes, tol).map_err(|error| error.to_string())?;
+    let mesh = stl_mesh.mesh;
+    if mesh.triangles.is_empty() {
+        return Err("The STL has no triangles.".into());
+    }
+    if !mesh.is_closed() {
+        return Err("The STL is not a closed manifold mesh. Repair it before converting.".into());
+    }
+
+    let mut document = Document::new();
+    let mut options = MeshSolidOptions::default();
+    options.quantum = Some(stl_mesh.quantum);
+    let out = solid_from_mesh(document.model_mut(), &mesh, &options, tol)
+        .map_err(|error| format!("Mesh reconstruction failed: {error}"))?;
+    if !out.closed {
+        return Err(format!(
+            "Mesh reconstruction left an open solid: {} shells, {} edges used once, {} used more than twice.",
+            out.report.shells, out.report.edges_used_once, out.report.edges_used_more
+        ));
+    }
+
+    let volume = volume_properties(document.model(), &out.shape, Deflection::default(), tol)
+        .map(|properties| properties.mass)
+        .unwrap_or(f64::NAN);
+
+    let mut spans = {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for point in &mesh.positions {
+            for (axis, value) in [point.x, point.y, point.z].into_iter().enumerate() {
+                lo[axis] = lo[axis].min(value);
+                hi[axis] = hi[axis].max(value);
+            }
+        }
+        [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]
+    };
+
+    let mut planes = 0usize;
+    let mut cylinders = 0usize;
+    let mut cones = 0usize;
+    let mut spheres = 0usize;
+    let mut tori = 0usize;
+    let mut freeform = 0usize;
+    if let Ok(faces) = explore_unique(document.model(), &out.shape, ShapeType::Face) {
+        for face in faces {
+            let Some(data) = document
+                .model()
+                .node(&face)
+                .and_then(|node| node.data().as_face())
+            else {
+                continue;
+            };
+            match document.model().geometry().surface(data.surface) {
+                Some(SurfaceGeometry::Plane(_)) => planes += 1,
+                Some(SurfaceGeometry::Cylinder(_)) => cylinders += 1,
+                Some(SurfaceGeometry::Cone(_)) => cones += 1,
+                Some(SurfaceGeometry::Sphere(_)) => spheres += 1,
+                Some(SurfaceGeometry::Torus(_)) => tori += 1,
+                Some(_) => freeform += 1,
+                None => {}
+            }
+        }
+    }
+
+    document.add_part("Mesh Mix-S2C", out.shape.clone());
+    let text = ogeom::io::write_step(&document, tol)
+        .map_err(|error| format!("STEP export failed: {error}"))?;
+
+    // Read the bytes back with the same kernel. This is intentionally not a
+    // trust in the writer: the file must produce at least one solid again.
+    let read = ogeom::io::read_step(&text, tol)
+        .map_err(|error| format!("STEP read-back failed: {error}"))?;
+    if read.solids.is_empty() {
+        return Err("The STEP read-back found no solid.".into());
+    }
+
+    // Bounds of the final trimmed shape: tessellate it and take the vertex
+    // extents. `shape_bounds` can report an untrimmed B-spline carrier, which
+    // is wrong for a fitted freeform face.
+    if let Some(solid) = read.solids.first()
+        && let Ok(tessellated) =
+            ogeom::mesh::triangulate(read.document.model(), solid, Deflection::default(), tol)
+    {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for point in &tessellated.positions {
+            for (axis, value) in [point.x, point.y, point.z].into_iter().enumerate() {
+                lo[axis] = lo[axis].min(value);
+                hi[axis] = hi[axis].max(value);
+            }
+        }
+        if hi.iter().all(|value| value.is_finite()) {
+            spans = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        }
+    }
+
+    let report = serde_json::json!({
+        "triangles": mesh.triangles.len(),
+        "faces": out.report.faces,
+        "curved_faces": out.report.curved_faces,
+        "patch_faces": out.report.patch_faces,
+        "vertices_welded": out.report.vertices_welded,
+        "degenerate_dropped": out.report.degenerate_dropped,
+        "duplicates_dropped": out.report.duplicates_dropped,
+        "windings_flipped": out.report.windings_flipped,
+        "edges_used_once": out.report.edges_used_once,
+        "edges_used_more": out.report.edges_used_more,
+        "shells": out.report.shells,
+        "closed": out.closed,
+        "volume": volume,
+        "spans": spans,
+        "planes": planes,
+        "cylinders": cylinders,
+        "cones": cones,
+        "spheres": spheres,
+        "tori": tori,
+        "freeform_faces": freeform,
+        "coplanar_distance": out.coplanar_distance,
+        "fallbacks": out.report.fallbacks.len(),
+        "step_solids": read.solids.len(),
+        "step_faces": read.faces.len(),
+    })
+    .to_string();
+
+    Ok((text.into_bytes(), report))
+}
+
+/// WASM result. `step` is a `Uint8Array`; `report` is JSON text.
+#[wasm_bindgen]
+pub struct Conversion {
+    step: Vec<u8>,
+    report: String,
+}
+
+#[wasm_bindgen]
+impl Conversion {
+    #[wasm_bindgen(getter)]
+    pub fn step(&self) -> Vec<u8> {
+        self.step.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn report(&self) -> String {
+        self.report.clone()
+    }
+}
+
+/// Convert STL bytes to STEP bytes. Errors are user-readable messages.
+#[wasm_bindgen]
+pub fn convert(bytes: &[u8]) -> Result<Conversion, JsValue> {
+    convert_stl_bytes(bytes)
+        .map(|(step, report)| Conversion { step, report })
+        .map_err(|error| JsValue::from_str(&error))
+}

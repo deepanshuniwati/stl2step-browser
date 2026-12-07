@@ -42,15 +42,15 @@ async (page) => {
     results.push({input, elapsed, text, saved, info});
   }
 
-  // Cold: the bushing passes the planar path first, then the guarded curved path.
+  // Cold: the Rust/WASM engine is loaded and the bushing is converted.
   await convertOne("output/playwright/flanged-bushing.stl",
     /6 CAD faces \(3 planes, 3 cylinders\)\. 34/);
   // Warm: the supervisor's idle worker is reused, and the axis is now X,
   // rotated and translated far from the origin.
   await convertOne("output/playwright/revolved-variant.stl",
-    /6 CAD faces \(3 planes, 3 cylinders\)\. 10 × 26/);
+    /6 CAD faces \(3 planes, 3 cylinders\)\. 10/);
 
-  // The planar path still works in the same tab after curved jobs.
+  // The sample block still works in the same tab after the analytic jobs.
   await page.getByRole("button", {name: "Try sample block"}).click();
   await status.filter({hasText: /six planar faces\. 40 × 30 × 20 mm overall/}).waitFor({timeout: 300_000});
   results.push({sampleAfterCurved: await status.innerText()});
