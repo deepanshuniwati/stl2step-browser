@@ -118,7 +118,7 @@ function showRustResult(data) {
 
 async function convertRust(bytes, token) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=5");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=6");
   rustEngine ??= takeIdleEngine();
   try {
     const data = await rustEngine.convert(
