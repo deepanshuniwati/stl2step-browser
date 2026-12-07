@@ -17,8 +17,10 @@ from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID, TopAbs_VERTEX
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS
 
+BLOCK = ((0, 0, 0), (40, 30, 20), 24_000)
 FIXTURES = {
-    "block.step": ((0, 0, 0), (40, 30, 20), 24_000),
+    "block.step": BLOCK,
+    "dense-block.step": BLOCK,
     "translated.step": ((3, -5, 7), (23, 10, 47), 12_000),
 }
 
@@ -58,5 +60,5 @@ def verify(path, expected_min, expected_max, expected_volume):
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     print(f"Native OCP {OCP.__version__}")
-    for filename, expected in FIXTURES.items():
-        verify(folder / filename, *expected)
+    for filename in sys.argv[2:] or ["block.step", "translated.step"]:
+        verify(folder / filename, *FIXTURES[filename])

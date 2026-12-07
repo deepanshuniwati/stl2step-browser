@@ -3,7 +3,7 @@ const convertButton = document.querySelector("#convert");
 const sampleButton = document.querySelector("#sample");
 const status = document.querySelector("#status");
 const download = document.querySelector("#download");
-const maxFileSize = 2 * 1024 * 1024;
+const maxBinaryStlBytes = 84 + 50 * 1_000_000;
 const format = new Intl.NumberFormat(undefined, {maximumFractionDigits: 6});
 
 let worker;
@@ -70,7 +70,7 @@ async function run(getFile) {
   try {
     const file = await getFile();
     if (!/\.stl$/i.test(file.name)) throw new Error("Choose an STL file (.stl).");
-    if (file.size > maxFileSize) throw new Error("Choose an STL file no larger than 2 MiB.");
+    if (file.size > maxBinaryStlBytes) throw new Error("Choose an STL with at most 1 million triangles (50 MB as binary STL).");
     const bytes = await file.arrayBuffer();
     outputName = file.name.replace(/\.stl$/i, "") + ".step";
     worker ??= startWorker();

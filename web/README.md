@@ -3,8 +3,9 @@
 This milestone converts one closed STL shell with six planar CAD faces. The
 bundled 40 × 30 × 20 mm block comes from the scaled cube triangles in
 `tests/engine/test_engine_reading.py`, using the dimensions of `cad_cube`
-in `tests/make_models.py`. The browser accepts ASCII and binary STL up to
-2 MiB and 10,000 triangles, and interprets coordinates as millimeters.
+in `tests/make_models.py`. The browser accepts binary STL with up to
+1,000,000 triangles (50,000,084 bytes) and ASCII STL up to 2 MiB.
+Export dense meshes as binary STL. Coordinates are interpreted as millimeters.
 
 ## Run locally
 
@@ -27,8 +28,10 @@ temporary in-memory files after each job.
 
 The worker loads the upstream `mmm.meshio` STL reader, vertex weld,
 half-edge topology, connected-component and winding functions. It calls
-the desktop planar fallback's `build_faceted_shell`, moved unchanged from
-`mmm.pipeline` to `mmm.faceted` so the browser can import it independently.
+the desktop planar fallback's `build_faceted_shell` in `mmm.faceted`.
+The browser passes a six-region limit so it can refuse unsupported geometry
+before constructing CAD faces. The same path handles dense tessellation of
+the supported six-plane shape without decimation.
 The builder runs `mmm.planar.planar_regions`, `mmm.topology.RegionGraph`,
 and `mmm.brep.BRepAssembler`. On the fixture these merge the twelve
 triangles into six planes and build faces with shared edges. The worker
@@ -91,6 +94,20 @@ python -m pip install cadquery-ocp==8.0.1.1.0
 python web/tests/verify_step.py output/playwright
 ```
 
+### One-million-triangle check
+
+Generate a binary STL for the same block, tessellated into exactly one
+million triangles. The browser test warms the runtime with the sample,
+uploads the generated STL through the picker and downloads a STEP file.
+With the local server and native verification environment above:
+
+```powershell
+python web/tests/make_dense_block.py output/playwright/dense-block.stl
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-scale open http://127.0.0.1:8765/web/ --browser=chrome
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-scale run-code --filename web/tests/browser-dense.js
+python web/tests/verify_step.py output/playwright dense-block.step
+```
+
 ## Verified results
 
 On 2026-12-07, Google Chrome 158.0.8127.108 on Windows ran the full
@@ -102,9 +119,14 @@ and cadquery-ocp 8.0.1.1.0.
 |---|---:|---:|---|---:|
 | `block.step` from the sample button | 1 | 6 | 40 × 30 × 20 | 24,000 |
 | `translated.step` from the binary STL picker | 1 | 6 | 20 × 15 × 40 | 12,000 |
+| `dense-block.step` from 1,000,000 binary STL triangles | 1 | 6 | 40 × 30 × 20 | 24,000 |
+
+The 50,000,084-byte dense STL took about 10 seconds from file selection
+to a verified result with the CAD runtime already loaded.
 
 Truncated binary STL, invalid ASCII coordinates, an open STL and an OBJ
-were each refused with an error and no stale download. The ASCII fixture
+were each refused with an error and no stale download. A closed octahedron
+and an over-limit ASCII file also produced clear errors. The ASCII fixture
 then converted successfully through the picker in the same session.
 The upstream reader and prism tests passed (24 tests) with
 `python -E -s -m pytest -q tests/engine/test_engine_reading.py tests/engine/test_prism.py`.

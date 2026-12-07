@@ -65,6 +65,19 @@ async (page) => {
   const open = ascii.replace(/ facet normal[\s\S]*? endfacet\r?\n/, "");
   await rejects("open.stl", Buffer.from(open), /closed manifold STL/);
   await rejects("block.obj", Buffer.from("v 0 0 0"), /Choose an STL file/);
+  const octahedron = ["solid octahedron"];
+  for (const x of [-1, 1]) {
+    for (const y of [-1, 1]) {
+      for (const z of [-1, 1]) {
+        const points = [[x, 0, 0], [0, y, 0], [0, 0, z]].map((p) => "vertex " + p.join(" "));
+        if (x * y * z < 0) points.reverse();
+        octahedron.push("facet normal 0 0 0", "outer loop", ...points, "endloop", "endfacet");
+      }
+    }
+  }
+  octahedron.push("endsolid octahedron");
+  await rejects("octahedron.stl", Buffer.from(octahedron.join("\n")), /six planar faces/);
+  await rejects("large-ascii.stl", Buffer.alloc(2 * 1024 * 1024 + 1, " "), /export a complete binary STL/);
 
   await picker.setInputFiles("web/samples/block.stl");
   await convert.click();

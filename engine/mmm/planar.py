@@ -56,7 +56,11 @@ def coplanar_edge_mask(V, F, topo, normals, areas, tol, cos_tol=None):
     return f[ok], g[ok]
 
 
-def planar_regions(V, F, topo, normals, areas, tol, angle_tol_deg=None, report=None):
+class RegionLimitExceeded(ValueError):
+    """Planar segmentation exceeds the caller's supported number of regions."""
+
+
+def planar_regions(V, F, topo, normals, areas, tol, angle_tol_deg=None, report=None, *, max_regions=None):
     """Label faces with planar region ids.
 
     Faces are merged across edges when they are coplanar within ``tol``.
@@ -73,6 +77,10 @@ def planar_regions(V, F, topo, normals, areas, tol, angle_tol_deg=None, report=N
         n_comp, comp = connected_components(G, directed=False)
     else:
         n_comp, comp = nf, np.arange(nf)
+
+    # The initial components are only split below. They can never merge.
+    if max_regions is not None and n_comp > max_regions:
+        raise RegionLimitExceeded(max_regions)
 
     labels = -np.ones(nf, dtype=np.int64)
     planes = []
@@ -111,6 +119,8 @@ def planar_regions(V, F, topo, normals, areas, tol, angle_tol_deg=None, report=N
             c, n, dev = fit_plane(V[vid], normal_hint=nh)
             labels[sub] = len(planes)
             planes.append((c, n, dev))
+    if max_regions is not None and len(planes) > max_regions:
+        raise RegionLimitExceeded(max_regions)
     return labels, planes
 
 

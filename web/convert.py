@@ -17,8 +17,10 @@ from OCP.TopoDS import TopoDS
 from mmm import meshio, stepio
 from mmm.brep import make_solid
 from mmm.faceted import build_faceted_shell
+from mmm.planar import RegionLimitExceeded
 
-MAX_TRIANGLES = 10_000
+MAX_TRIANGLES = 1_000_000
+MAX_ASCII_BYTES = 2 * 1024 * 1024
 FACE_COUNT = 6
 MIN_LENGTH_TOL = 1e-5  # mm
 REL_TOL = 1e-6
@@ -26,10 +28,16 @@ REL_TOL = 1e-6
 
 def check_stl_layout(path):
     """Require complete STL records before the upstream tolerant reader runs."""
-    data = Path(path).read_bytes()
-    count = struct.unpack_from("<I", data, 80)[0] if len(data) >= 84 else 0
-    if count and len(data) == 84 + 50 * count:
-        return count
+    path = Path(path)
+    size = path.stat().st_size
+    with path.open("rb") as stream:
+        header = stream.read(84)
+        count = struct.unpack_from("<I", header, 80)[0] if len(header) == 84 else 0
+        if count and size == 84 + 50 * count:
+            return count
+        if size > MAX_ASCII_BYTES:
+            raise meshio.MeshError("For files over 2 MiB, export a complete binary STL.")
+        data = header + stream.read()
 
     try:
         lines = [line.lower().split() for line in data.decode("utf-8-sig").splitlines()
@@ -58,8 +66,11 @@ def load_shell(path):
     if len(triangles) != count or not np.isfinite(triangles).all():
         raise meshio.MeshError("Malformed STL. Every triangle needs three finite vertices.")
 
+    spans = np.ptp(triangles.reshape(-1, 3), axis=0)
     vertices, faces = meshio.triangles_to_indexed(triangles)
-    topo = meshio.EdgeTopology(vertices, faces)
+    del triangles
+    shell = meshio.Shell(vertices, faces)
+    topo = shell.topo
     _, areas = meshio.face_normals_areas(vertices, faces)
     if (areas <= 0).any():
         raise meshio.MeshError("The STL contains degenerate triangles.")
@@ -77,7 +88,10 @@ def load_shell(path):
         raise meshio.MeshError("The STL does not enclose a volume.")
     if signed < 0:
         faces = faces[:, ::-1].copy()
-    return meshio.Shell(vertices, faces), np.ptp(triangles.reshape(-1, 3), axis=0), abs(signed)
+    if faces is not shell.F:
+        del topo, shell  # Release the old topology before rebuilding from flipped triangles.
+        shell = meshio.Shell(vertices, faces)
+    return shell, spans, abs(signed)
 
 
 def check_step(path, expected_spans, expected_volume):
@@ -113,9 +127,13 @@ def check_step(path, expected_spans, expected_volume):
 def convert(source, target):
     shell, spans, volume = load_shell(source)
     tolerance = max(1e-7, REL_TOL * float(np.linalg.norm(spans)))
-    assembler, faces = build_faceted_shell(shell, tolerance)
+    unsupported = "This version supports simple solids with six planar faces, such as a rectangular block."
+    try:
+        assembler, faces = build_faceted_shell(shell, tolerance, max_regions=FACE_COUNT)
+    except RegionLimitExceeded:
+        raise meshio.MeshError(unsupported) from None
     if assembler.failed_regions or len(faces) != FACE_COUNT:
-        raise meshio.MeshError("This version supports simple solids with six planar faces, such as a rectangular block.")
+        raise meshio.MeshError(unsupported)
     solid = make_solid(assembler.B, [assembler.shell_from_faces(faces)])
     if not stepio.is_valid(solid):
         raise meshio.MeshError("The STL could not be reconstructed as a valid solid.")
