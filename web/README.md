@@ -58,9 +58,37 @@ Try the sample block or select any closed manifold STL.
 6. Runs in a Web Worker under a page-side deadline. The page can terminate a
    stuck conversion and keeps a healthy worker for the next file.
 
-Supported browser input: one closed, manifold STL shell up to 1,000,000
-triangles / 50 MB. Exact analytic surfaces are produced where the mesh supports
-them; otherwise the kernel fits a B-spline patch or leaves planar facets.
+Supported browser input: one STL shell up to 1,000,000 triangles / 50 MB.
+Exact analytic surfaces are produced where the mesh supports them; otherwise
+the kernel fits a B-spline patch or leaves planar facets.
+
+### Mesh repair
+
+Before recognition, a shape that is open or cannot be recognised goes through
+the repair pipeline:
+
+1. Weld repeated/cracked vertices within the STL encoding tolerance.
+2. Remove zero-area and duplicate triangles.
+3. Split pinched vertices into manifold fans.
+4. Fill small open rims. A rim of up to eight edges is filled even when it
+   spans the part (a missing facet); a longer rim is filled only when it is
+   within 75% of the diagonal. At most 512 edges are attempted. Large missing
+   sides are left open and counted, not invented.
+5. On a closed mesh of up to 250,000 triangles, detect exact
+   self-intersections and resolve them into an embedded union.
+
+The JSON report carries `repair.holes_filled`, `holes_unfilled`,
+`degenerate_removed`, `duplicate_removed`, `self_intersections_found` and
+`self_intersections_resolved`; the UI says `Repaired: …`.
+
+Verified repair cases:
+
+| Input | Repair | Result |
+|---|---|---|
+| Block with one facet removed, 11 triangles | 1 hole filled | 6 planes, 40 × 30 × 20, 24,000 mm³ |
+| Block with a duplicate facet | 1 duplicate removed | 6 planes, 24,000 mm³ |
+| Block with a zero-area facet | degenerate dropped | 6 planes, 24,000 mm³ |
+| Two overlapping 20 mm cubes | 18 crossings resolved | 12 planes, 30 × 30 × 30, 15,000 mm³ (union) |
 
 ## Measured results
 
@@ -78,7 +106,7 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 4.94 s |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 93.9 s browser, 19 s native |
 
-The generated Wasm module is about 5.08 MB (uncompressed) and is built from
+The generated Wasm module is about 5.58 MB (uncompressed) and is built from
 `ogeom` and its dependencies. The Rust engine does not use the 350+ MB
 Pyodide/OCP.wasm heap.
 
@@ -93,6 +121,7 @@ Generate the fixtures with Python 3.14 and native OCP:
 .\web\runtime\native\Scripts\python.exe web/tests/curved_shapes.py make torus output/playwright/torus.stl
 .\web\runtime\native\Scripts\python.exe web/tests/curved_shapes.py make sphere output/playwright/sphere.stl
 .\web\runtime\native\Scripts\python.exe web/tests/make_dense_block.py output/playwright/dense-block.stl
+.\web\runtime\native\Scripts\python.exe web/tests/make_broken.py
 ```
 
 With the static server running:
@@ -108,6 +137,8 @@ The acceptance tests are:
 - `browser-curved.js` — bushing and rotated/translated variant, planar sample.
 - `browser-any.js` — cone and torus must be analytic, not faceted.
 - `browser-dense.js` — 1,000,000-triangle block.
+- `browser-repair.js` — open, duplicate, degenerate and self-intersecting
+  blocks; the repaired STEPs are checked independently.
 - `browser-rust-recovery.js` — 1 ms deadline, cancellation, and a normal job
   afterwards in the same tab.
 - `browser-rust-all.js` — engine-only run over block/bushing/variant/cone/
@@ -122,6 +153,8 @@ Independent native checks:
 .\web\runtime\native\Scripts\python.exe web/tests/revolved_bushing.py verify output/playwright/browser-revolved-variant.step
 .\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-any-cone.step cone
 .\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-any-torus.step torus
+.\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-open.step open
+.\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-selfint.step selfint
 ```
 
 Rust tests:
@@ -158,9 +191,11 @@ npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-deskto
 
 The Rust engine is a working vertical slice, not full desktop parity yet.
 
-- **Mesh repair**: open edges, non-manifold edges, self-intersections, holes,
-  internal walls and overlapping pieces are refused or passed through, not
-  repaired. The desktop mesh check is still Python.
+- **Mesh repair is conservative**: small holes, duplicate/degenerate triangles
+  and self-intersections are repaired, but large missing sides, noisy scans,
+  internal walls, non-manifold T-junctions and overlaps above 250,000
+  triangles are left open/counted or refused. The desktop mesh check is still
+  broader than this pipeline.
 - **Formats**: STL only in the UI. `ogeom` can read OBJ, PLY, 3MF and glTF;
   those importers are not wired into the app, and 3MF slicer-project semantics
   (modifiers, supports, plates, split parts) are not implemented.
@@ -182,8 +217,9 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
   triangle CAD part is sub-second; very dense freeform scans need a larger
   deadline or a decimation step.
 
-The next implementation steps are, in order: mesh repair, OBJ/PLY/3MF input,
-fidelity/judge parity, Smooth, and feature recognition.
+The next implementation steps are, in order: OBJ/PLY/3MF input,
+fidelity/judge parity, Smooth, and feature recognition. Mesh repair is now in
+place for the common local defects.
 
 ## License
 

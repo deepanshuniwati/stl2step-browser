@@ -41,6 +41,7 @@ uses the Python/OCP engine listed above.
 |---|---|---|
 | [ogeom](https://github.com/gilbertorconde/ogeom-rs) 0.23.5 and its `ogeom-*` crates | Pure-Rust B-rep kernel, mesh-to-solid recognition, STEP/STL/3MF/OBJ/PLY I/O | LGPL-2.1-only (a derivative work of Open CASCADE Technology) |
 | [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) 0.2.130 | Rust-to-Wasm JavaScript bindings | MIT OR Apache-2.0 |
+| [serde](https://serde.rs/) 1.0 | Repair and conversion report serialization | MIT OR Apache-2.0 |
 | [serde_json](https://github.com/serde-rs/json) 1.0 | Conversion report JSON | MIT OR Apache-2.0 |
 | [nalgebra](https://nalgebra.org/) 0.35 | Linear algebra used by ogeom | Apache-2.0 |
 | [spade](https://github.com/Stoeoef/spade) 2.15 | Triangulation used by ogeom | MIT OR Apache-2.0 |

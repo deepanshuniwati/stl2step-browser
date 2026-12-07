@@ -79,13 +79,31 @@ function faceSummary(report) {
   return `${faces} CAD ${faces === 1 ? "face" : "faces"}${suffix}`;
 }
 
+function repairSummary(report) {
+  const repair = report.repair;
+  if (!repair?.attempted) return "";
+  const parts = [];
+  const add = (count, singular, plural) => {
+    if (count) parts.push(`${count} ${count === 1 ? singular : plural}`);
+  };
+  add(repair.holes_filled, "hole filled", "holes filled");
+  add(repair.degenerate_removed, "degenerate triangle removed", "degenerate triangles removed");
+  add(repair.duplicate_removed, "duplicate triangle removed", "duplicate triangles removed");
+  if (repair.self_intersections_resolved) {
+    parts.push(`${repair.self_intersections_found} crossing(s) resolved`);
+  }
+  add(repair.holes_unfilled, "hole left open", "holes left open");
+  return parts.length ? ` Repaired: ${parts.join(", ")}.` : "";
+}
+
 function showRustResult(data) {
   const report = JSON.parse(data.report);
   const good = report.closed === true && report.step_solids === 1;
   const summary = good
     ? `Verified one solid with ${faceSummary(report)}`
     : `The Rust engine exported a STEP with warnings: ${faceSummary(report)}`;
-  setStatus(`${summary}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³.`, !good);
+  setStatus(`${summary}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³.` +
+    repairSummary(report), !good);
   offerDownload([data.step]);
   window.meshMixLastResult = {mode: "rust", report, step: data.step};
 }

@@ -71,8 +71,6 @@ async (page) => {
   await rejects("truncated.stl", binary.subarray(0, -1), /STL|triangle|Malformed/i);
   await rejects("malformed.stl", Buffer.from(ascii.replace("vertex 0 0 0", "vertex bad 0 0")),
     /STL|triangle|number|Malformed/i);
-  const open = ascii.replace(/ facet normal[\s\S]*? endfacet\r?\n/, "");
-  await rejects("open.stl", Buffer.from(open), /closed manifold/);
   await rejects("block.obj", Buffer.from("v 0 0 0"), /Choose an STL file/);
   await rejects("large-ascii.stl", Buffer.alloc(2 * 1024 * 1024 + 1, " "), /STL|triangle|Malformed|empty/i);
 

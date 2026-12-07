@@ -5,14 +5,39 @@
 //! sweeps and fitted B-spline patches, which is the reverse-engineering step
 //! the desktop Python engine performs.
 
-use ogeom::algo::{MeshSolidOptions, solid_from_mesh, volume_properties};
+mod repair;
+
+use ogeom::algo::{MeshSolid, MeshSolidOptions, solid_from_mesh, volume_properties};
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
 use ogeom::geom::SurfaceGeometry;
 use ogeom::io::stl;
 use ogeom::mesh::Deflection;
-use ogeom::topo::{ShapeType, explore_unique};
+use ogeom::topo::{ShapeType, Triangulation, explore_unique};
 use wasm_bindgen::prelude::*;
+
+fn build_document(
+    mesh: &Triangulation,
+    options: &MeshSolidOptions,
+    tol: Tolerances,
+) -> Result<(Document, MeshSolid), String> {
+    let mut document = Document::new();
+    let out = solid_from_mesh(document.model_mut(), mesh, options, tol)
+        .map_err(|error| format!("Mesh reconstruction failed: {error}"))?;
+    Ok((document, out))
+}
+
+fn diagonal(mesh: &Triangulation) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for point in &mesh.positions {
+        for (axis, value) in [point.x, point.y, point.z].into_iter().enumerate() {
+            lo[axis] = lo[axis].min(value);
+            hi[axis] = hi[axis].max(value);
+        }
+    }
+    ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt()
+}
 
 /// Convert a binary or ASCII STL to STEP.
 ///
@@ -21,25 +46,49 @@ use wasm_bindgen::prelude::*;
 pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
     let tol = Tolerances::millimetres();
     let stl_mesh = stl::read_with_quantum(bytes, tol).map_err(|error| error.to_string())?;
-    let mesh = stl_mesh.mesh;
+    let mut mesh = stl_mesh.mesh;
     if mesh.triangles.is_empty() {
         return Err("The STL has no triangles.".into());
     }
-    if !mesh.is_closed() {
-        return Err("The STL is not a closed manifold mesh. Repair it before converting.".into());
-    }
 
-    let mut document = Document::new();
     let mut options = MeshSolidOptions::default();
     options.quantum = Some(stl_mesh.quantum);
-    let out = solid_from_mesh(document.model_mut(), &mesh, &options, tol)
-        .map_err(|error| format!("Mesh reconstruction failed: {error}"))?;
-    if !out.closed {
-        return Err(format!(
-            "Mesh reconstruction left an open solid: {} shells, {} edges used once, {} used more than twice.",
-            out.report.shells, out.report.edges_used_once, out.report.edges_used_more
-        ));
-    }
+    let original_diagonal = diagonal(&mesh);
+    let original_triangles = mesh.triangles.len();
+    let weld = (stl_mesh.quantum * 2.0)
+        .max(original_diagonal * 1e-6)
+        .max(1e-9);
+    let mut repair_report: Option<repair::RepairReport> = None;
+
+    // Fast path first. Only a shape that is open or cannot be recognised is
+    // handed to the repair pipeline.
+    let (mut document, out) = match build_document(&mesh, &options, tol) {
+        Ok(pair) if pair.1.closed => pair,
+        first => {
+            let (repaired, report) = repair::repair(&mesh, weld, original_diagonal, tol);
+            if !report.closed {
+                let first_error = first.err().unwrap_or_else(|| {
+                    "the mesh is open and the repair could not close it".to_string()
+                });
+                return Err(format!(
+                    "{first_error}. Repair kept {} hole(s) open and found {} self-intersection(s).",
+                    report.holes_unfilled, report.self_intersections_found
+                ));
+            }
+            mesh = repaired;
+            repair_report = Some(report);
+            let pair = build_document(&mesh, &options, tol).map_err(|error| {
+                format!("{error}. Repair closed the mesh but recognition failed.")
+            })?;
+            if !pair.1.closed {
+                return Err(
+                    "The repair closed the mesh, but the recognised solid is still open.".into(),
+                );
+            }
+            (pair.0, pair.1)
+        }
+    };
+    let out = out;
 
     let volume = volume_properties(document.model(), &out.shape, Deflection::default(), tol)
         .map(|properties| properties.mass)
@@ -117,7 +166,9 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
     }
 
     let report = serde_json::json!({
-        "triangles": mesh.triangles.len(),
+        "triangles": original_triangles,
+        "repaired_triangles": mesh.triangles.len(),
+        "repair": repair_report,
         "faces": out.report.faces,
         "curved_faces": out.report.curved_faces,
         "patch_faces": out.report.patch_faces,
