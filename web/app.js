@@ -118,7 +118,11 @@ function showRustResult(data) {
   const summary = good
     ? `Verified one solid with ${faceSummary(report)}`
     : `The Rust engine exported a STEP with warnings: ${faceSummary(report)}`;
-  const hintNote = report.shape_hint ? " · exact sphere from GPU hint" : "";
+  const hintNote = report.fast_path
+    ? (report.fast_path === "sphere"
+      ? " · exact sphere from GPU hint"
+      : ` · exact ${report.fast_path} fast path`)
+    : "";
   setStatus(`${summary}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³${hintNote}.` +
     repairSummary(report), !good);
   offerDownload([data.step]);

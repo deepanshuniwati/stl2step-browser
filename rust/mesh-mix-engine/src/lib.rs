@@ -6,6 +6,7 @@
 //! the desktop Python engine performs.
 
 mod repair;
+mod shapes;
 
 use ogeom::algo::{
     MeshSolid, MeshSolidOptions, MeshSolidReport, make_sphere, solid_from_mesh, volume_properties,
@@ -180,21 +181,33 @@ pub fn convert_stl_bytes_with_progress_hint(
     // The browser's GPU preflight may have recognized a sphere. The engine
     // verifies the hint against the mesh before using it; a wrong hint just
     // falls through to normal reconstruction.
-    let hinted = if let Some(hint) = parse_sphere_hint(hint_json) {
+    let mut fast_path: Option<&'static str> = None;
+    let mut hinted = if let Some(hint) = parse_sphere_hint(hint_json) {
         progress("checking shape hint");
         let stage = Instant::now();
         let pair = sphere_from_hint(&mesh, hint, tol);
         if pair.is_some() {
             timings.recognize_ms = elapsed_ms(stage);
+            fast_path = Some("sphere");
         }
         pair
     } else {
         None
     };
 
+    if hinted.is_none() {
+        progress("checking primitives");
+        let stage = Instant::now();
+        if let Some((kind, document, out)) = shapes::try_build(&mesh, tol) {
+            timings.recognize_ms = elapsed_ms(stage);
+            fast_path = Some(kind);
+            hinted = Some((document, out));
+        }
+    }
+    let shape_hint = hinted.is_some();
+
     // Fast path first. Only a shape that is open or cannot be recognised is
     // handed to the repair pipeline.
-    let shape_hint = hinted.is_some();
     let (mut document, out) = if let Some(pair) = hinted {
         pair
     } else {
@@ -336,6 +349,7 @@ pub fn convert_stl_bytes_with_progress_hint(
         "repaired_triangles": mesh.triangles.len(),
         "repair": repair_report,
         "shape_hint": shape_hint,
+        "fast_path": fast_path,
         "faces": out.report.faces,
         "curved_faces": out.report.curved_faces,
         "patch_faces": out.report.patch_faces,
