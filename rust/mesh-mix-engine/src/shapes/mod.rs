@@ -7,6 +7,8 @@
 mod boxy;
 mod cone;
 mod cylinder;
+mod extrusion;
+mod revolution;
 mod torus;
 
 use ogeom::algo::{MeshSolid, MeshSolidReport};
@@ -41,6 +43,8 @@ pub(crate) fn try_build(
     cylinder::detect(mesh, tol)
         .or_else(|| cone::detect(mesh, tol))
         .or_else(|| torus::detect(mesh, tol))
+        .or_else(|| extrusion::detect(mesh, tol))
+        .or_else(|| revolution::detect(mesh, tol))
 }
 
 /// The signed volume's share of the bounding box, if the box is not degenerate.
