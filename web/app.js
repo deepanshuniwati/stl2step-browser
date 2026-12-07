@@ -120,9 +120,12 @@ function curveSummary(result) {
   const m = result.metrics;
   const v = result.verdict;
   const dimensions = m.spans.map((value) => format.format(value)).join(" × ");
+  const faceted = m.mode === "faceted";
   const planeLabel = m.planes === 1 ? "plane" : "planes";
   const cylinderLabel = m.cylinders === 1 ? "cylinder" : "cylinders";
-  const faceParts = `${m.faces} CAD faces (${m.planes} ${planeLabel}, ${m.cylinders} ${cylinderLabel})`;
+  const faceParts = faceted
+    ? `${format.format(m.faces)} faceted planar faces`
+    : `${m.faces} CAD faces (${m.planes} ${planeLabel}, ${m.cylinders} ${cylinderLabel})`;
   const coarse = v.coarse_faces?.length ?? 0;
   const unmeshed = v.unmeshed_faces?.length ?? 0;
   let guard;
@@ -145,8 +148,11 @@ function curveSummary(result) {
   if (crossings) {
     check += ` Wire check: ${crossings} crossing wire(s), edges named in the result.`;
   }
+  const fallback = faceted
+    ? " Faceted fallback: the STEP follows the STL triangles; analytic cones, spheres, tori or freeform surfaces were not reconstructed for this shape."
+    : "";
   return {text: `Verified one solid with ${faceParts}. ${dimensions} mm overall · ` +
-    `${format.format(m.volume)} mm³. ${guard} ${check}${v.note ? " " + v.note : ""}`,
+    `${format.format(m.volume)} mm³. ${guard} ${check}${fallback}${v.note ? " " + v.note : ""}`,
     ok: v.ok && !crossings};
 }
 

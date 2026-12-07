@@ -33,9 +33,12 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt
 
 from mmm import meshio, stepio
+from mmm.brep import make_solid
+from mmm.faceted import build_faceted_shell
 from mmm.fitting import fit_circle_2d, perp_basis
 
 MAX_CURVED_TRIANGLES = 100_000
+MAX_FACETED_TRIANGLES = 30_000
 JUDGE_SAMPLES = 4_000
 
 
@@ -271,6 +274,41 @@ def reconstruct(shell):
         "mesh_diagonal": ext,
     }
     return shape, info
+
+
+def reconstruct_faceted(shell):
+    """The main app's universal fallback: a planar face per coplanar region.
+
+    This is the same builder the desktop pipeline uses when no analytic fit
+    is available.  It accepts any closed manifold triangle mesh; the result is
+    a valid STEP solid whose surfaces are flat facets, not fitted cylinders,
+    cones, spheres or freeform patches."""
+    V, F = shell.V, shell.F
+    if len(F) > MAX_FACETED_TRIANGLES:
+        raise CurvedError(
+            f"The faceted fallback accepts up to {MAX_FACETED_TRIANGLES:,} triangles; this mesh has "
+            f"{len(F):,}. Simplify it, or use Desktop Auto for the full engine.")
+    ext = float(np.linalg.norm(V.max(0) - V.min(0)))
+    if not np.isfinite(ext) or ext <= 0:
+        raise CurvedError("The STL has no measurable size.")
+    tol = max(1e-7, 1e-6 * ext)
+    asm, faces = build_faceted_shell(shell, tol, max_regions=None)
+    if asm.failed_regions:
+        raise CurvedError(
+            f"The faceted fallback could not build {len(asm.failed_regions):,} face(s); "
+            "the mesh may have a very thin or non-manifold region.")
+    if not faces:
+        raise CurvedError("The faceted fallback built no faces.")
+    solid = make_solid(asm.B, [asm.shell_from_faces(faces)])
+    if not stepio.is_valid(solid):
+        raise CurvedError("The faceted fallback did not produce a valid solid.")
+    return solid, {
+        "mode": "faceted",
+        "faces": len(faces),
+        "mesh_triangles": int(len(F)),
+        "mesh_diagonal": ext,
+        "tolerance": tol,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -694,18 +732,28 @@ def build(source, step_path, brep_path, options):
     t0 = _time.time()
     shell, spans, volume = load_shell(source)
     t1 = _time.time()
-    shape, info = reconstruct(shell)
+    fallback_reason = None
+    try:
+        shape, info = reconstruct(shell)
+        mode = "revolved"
+    except CurvedError as error:
+        # The main app's own universal fallback: accept any closed manifold
+        # mesh and build a valid planar-faceted solid from it.
+        fallback_reason = str(error)
+        shape, info = reconstruct_faceted(shell)
+        mode = "faceted"
+        info["revolved_error"] = fallback_reason
     if not stepio.is_valid(shape):
-        raise CurvedError("The measured solid of revolution did not pass OpenCascade's validity check.")
+        raise CurvedError("The reconstructed solid did not pass OpenCascade's validity check.")
     if stepio.count(shape, TopAbs_SOLID) != 1:
-        raise CurvedError("The measured profile did not produce exactly one solid.")
+        raise CurvedError("The reconstruction did not produce exactly one solid.")
     BinTools.Write_s(shape, brep_path)
     stepio.write_step(shape, step_path, product_name="Mesh Mix-S2C")
     read = stepio.read_step(step_path)
     faces = _face_list(read)
     if (read.IsNull() or stepio.count(read, TopAbs_SOLID) != 1 or not stepio.is_valid(read)):
         raise CurvedError("The exported STEP did not reopen as one valid solid.")
-    radii, planes = [], 0
+    radii, planes, other = [], 0, 0
     for face in faces:
         kind = BRepAdaptor_Surface(face).GetType()
         if kind == GeomAbs_Plane:
@@ -713,7 +761,9 @@ def build(source, step_path, brep_path, options):
         elif kind == GeomAbs_Cylinder:
             radii.append(float(BRepAdaptor_Surface(face).Cylinder().Radius()))
         else:
-            raise CurvedError("The exported STEP contains a face that is not a plane or cylinder.")
+            other += 1
+    if other and mode == "revolved":
+        raise CurvedError("The exported STEP contains a face that is not a plane or cylinder.")
     out_volume = stepio.volume(read)
     if not math.isclose(out_volume, volume, rel_tol=0.01, abs_tol=1e-6):
         raise CurvedError(
@@ -729,17 +779,21 @@ def build(source, step_path, brep_path, options):
         "brep": open(brep_path, "rb").read(),
         "step": open(step_path, "rb").read(),
         "metrics": {
+            "mode": mode,
+            "faceted": mode == "faceted",
+            "fallback_reason": fallback_reason,
             "spans": out_spans,
             "volume": float(out_volume),
             "mesh_volume": float(volume),
             "faces": len(faces),
             "planes": planes,
             "cylinders": len(radii),
+            "other_faces": other,
             "radii": sorted(radii),
             "valid": True,
             "solid": True,
             "checked": True,
-            "check_ok": bool(planes + len(radii) == len(faces)),
+            "check_ok": bool(planes + len(radii) + other == len(faces)),
             "wire_crossing_count": len(crossings),
             "wire_crossings": crossings[:50],
             "tolerance": max(1e-7, 1e-6 * float(np.linalg.norm(out_spans))),

@@ -7,10 +7,12 @@ The web UI has two execution modes:
   reference result, but it needs a Python server on the same machine.
 - **Browser (this device)** runs entirely in Chrome. It has two paths:
   - the existing **planar** path for closed shells with six planar faces;
-  - the new **guarded curved** path for solids of revolution made of planes
-    and cylinders (the flanged bushing class). It reconstructs the exact
-    planes and cylinders from the uploaded STL, then meshes the BREP in a
-    disposable Web Worker under a page-side deadline.
+  - the **guarded curved** path. It first reconstructs exact planes and
+    cylinders for a solid of revolution (the flanged bushing class). If the
+    mesh has other surfaces (a cone, sphere, torus, freeform or tilted
+    plane), it uses the main app's universal faceted fallback: a valid STEP
+    made of planar facets, still derived entirely from the uploaded STL.
+    The BREP is meshed in a disposable Web Worker under a page-side deadline.
 
 Nothing in the browser mode sends model data over the network. The page and
 the workers read the application, the pinned Pyodide/OCP.wasm runtime and the
@@ -19,19 +21,37 @@ file is never reused for a browser-candidate download.
 
 ## What the browser curved path supports
 
-- One closed, manifold, connected STL shell (binary STL up to 100,000
-  triangles, or ASCII STL up to 2 MiB).
+- One closed, manifold, connected STL shell (analytic revolved up to 100,000
+  triangles; faceted fallback up to 30,000; ASCII STL up to 2 MiB).
 - A solid of revolution whose faces are **planes and cylinders**. The axis,
   each cylinder radius and each plane height are measured from the STL; no
   fixture dimensions are compiled into the converter.
+- **Any other closed surface** up to 30,000 triangles through the faceted
+  fallback. This is the same `mmm.faceted.build_faceted_shell` the desktop
+  pipeline uses when no analytic fit is kept: cones, spheres, tori, freeform
+  patches and tilted planes become valid planar-faceted STEP solids. They are
+  not analytic CAD surfaces, and the UI says **Faceted fallback**.
 - Rotated and translated parts. The axis may be any direction, and the part
   may sit far from the origin.
-- STEP AP214 with exact planar and cylindrical faces.
+- STEP AP214 with exact planar and cylindrical faces for the analytic path,
+  or planar facets for the universal path.
 
-It deliberately refuses, with a clear message, cones, spheres, tori,
-freeform surfaces, tilted planes, multiple shells/bodies, and more than
-100,000 triangles. The six-plane path still accepts binary STL up to
-1,000,000 triangles (50 MB) and ASCII STL up to 2 MiB.
+The faceted fallback is capped at 30,000 triangles (about 15,000 faces) so a
+browser job stays within its build deadline. The analytic revolved path
+accepts up to 100,000 triangles. The six-plane path still accepts binary STL
+up to 1,000,000 triangles (50 MB) and ASCII STL up to 2 MiB. Multiple
+shells/bodies, non-manifold meshes and open surfaces are still refused.
+
+### Analytic revolved vs faceted fallback
+
+The browser tries the small analytic reconstruction first because it gives the
+few editable faces the desktop app aims for: three planes and three cylinders
+for the flanged bushing. When the mesh is not a plane/cylinder solid of
+revolution, `web/curved.py` calls the main app's faceted builder with no region
+limit. That always produces a valid closed STEP for a closed manifold STL, but
+every surface is a flat facet. This is the same trade-off the desktop pipeline
+makes when nothing analytic fits: a valid STEP rather than no STEP. The status
+message names the mode, and the faceted result says so explicitly.
 
 ## The guarded meshing contract
 
@@ -148,6 +168,24 @@ npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-final 
 .\web\runtime\native\Scripts\python.exe web/tests/revolved_bushing.py verify output/playwright/browser-revolved-variant.step
 ```
 
+### Any closed surface: faceted fallback
+
+```powershell
+.\web\runtime\native\Scripts\python.exe web/tests/curved_shapes.py make cone output/playwright/cone.stl
+.\web\runtime\native\Scripts\python.exe web/tests/curved_shapes.py make torus output/playwright/torus.stl
+
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-any open http://127.0.0.1:8765/web/ --browser=chrome
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-any run-code --filename web/tests/browser-any.js
+
+.\web\runtime\native\Scripts\python.exe web/tests/curved_shapes.py verify output/playwright/browser-any-cone.step output/playwright/cone.stl
+.\web\runtime\native\Scripts\python.exe web/tests/curved_shapes.py verify output/playwright/browser-any-torus.step output/playwright/torus.stl
+```
+
+`browser-any.js` converts a cone and a 22,050-triangle torus, checks that the
+UI names the faceted fallback, and allows only loopback GET requests. The
+native verifier accepts the STEP by solid validity, volume against the STL and
+extents; it does not require analytic surface types.
+
 `browser-curved.js` allows only loopback GET requests. It fails if model data
 is posted or `/api/convert` is used. It downloads the bushing and the
 dimension-varied, X-axis, translated variant, then converts the sample block
@@ -229,6 +267,8 @@ CAD runtime load; "warm" is the next curved conversion in the same tab.
 |---|---|---|---|---:|---:|
 | Flanged bushing, 1,260 triangles | browser guarded curved | 6 faces: 3 planes, 3 cylinders | valid solid; radii 5/12/17 mm; spans 34.000002 × 34.000002 × 12; 6,308.318407 mm³ (2008π) | 23.3 s cold, 2.86 s warm | 374 MB after build, 448-538 MB after judge |
 | Dimension-varied bushing, X axis, translated (500, -700, 900) | browser guarded curved | 6 faces: 3 planes, 3 cylinders | valid solid; radii 4/9/13 mm; spans 10 × 26.000095 × 26.000095; 2,871.427576 mm³ (914π within 4.2e-6) | 2.86 s warm | 448-538 MB |
+| Cone frustum, 1,052 triangles | browser faceted fallback | 369 planar faces | valid solid; 1,216.513456 mm³ (STL 1,216.513453); spans 15.996419 × 15.998210 × 12 | 24.4 s cold | ~374 MB |
+| Torus, 22,050 triangles | browser faceted fallback | 11,025 planar faces | valid solid; 3,785.406580 mm³ (STL 3,785.406580); spans 31.992839 × 31.996420 × 7.999105 | 31.6 s warm | ~448-538 MB |
 | 40 × 30 × 20 block sample | browser planar | 1 solid, 6 planes | valid solid; 40 × 30 × 20; 24,000 mm³ | baseline | not measured |
 | Translated block, binary picker | browser planar | 1 solid, 6 planes | valid solid; 20 × 15 × 40; 12,000 mm³ | baseline | not measured |
 | 1,000,000-triangle block | browser planar | 1 solid, 6 planes | valid solid; 40 × 30 × 20; 24,000 mm³ | 10.0 s warm | not measured |
@@ -260,7 +300,10 @@ Fallback evidence:
 
 ## Remaining limits and the next step
 
-The browser guard is real; the curved reconstruction is deliberately narrow.
+The browser guard is real; the analytic reconstruction is still narrow, but
+the browser no longer refuses a valid closed manifold STL. Anything outside
+the plane/cylinder revolved class becomes a faceted STEP through the main
+app's own fallback.
 
 - **Full desktop CAD reconstruction remains blocked.** `engine/mms2c/workers.py`
   imports `multiprocessing` and creates a `ProcessPoolExecutor`; Pyodide
@@ -276,8 +319,18 @@ The browser guard is real; the curved reconstruction is deliberately narrow.
   operation and the coarse/unmeshed face in the tests are simulated by
   injectable test options, not by those real thread geometries. The real
   helical-border regression still needs the fixture.
-- **Curved scope.** No cones, spheres, tori, freeform patches, multi-body,
-  repair, 3MF or the full feature-guided segmentation in the browser yet.
+- **Faceted fallback, not analytic cones/spheres/tori/freeform.** A cone,
+  sphere, torus or freeform mesh now converts, but its STEP is made of planar
+  facets, not fitted CAD surfaces. The analytic `mmm.cad.build_cad_shell`
+  path is still desktop-only: a 1,052-triangle cone took about 197 s natively
+  with process pools disabled, producing 529 faces (343 planes, 186 freeform
+  surfaces), while the browser faceted fallback produced 369 planar faces in
+  under a second of Python work. Porting the analytic path remains the next
+  quality step.
+- **Faceted cap.** The faceted fallback accepts up to 30,000 triangles
+  (about 15,000 faces); the 22,050-triangle torus took 23 s of build time in
+  the browser. Larger arbitrary curved meshes are refused with a clear
+  message; the six-plane planar path still handles 1,000,000 triangles.
 - **Fidelity limit.** The browser surface check compares the guarded mesh with
   the STL; its effective tolerance is the larger of the fitted tolerance, the
   STL's own chordal deflection and half the meshing step. It is a bounded
@@ -285,11 +338,11 @@ The browser guard is real; the curved reconstruction is deliberately narrow.
   spans and volume are checked separately by native OCP.
 - **Next step.** Port `mms2c.workers` to a browser-safe scheduler (or provide a
   synchronous in-worker path) so `mmm.cad.build_cad_shell` can run in the
-  disposable worker, then extend the guard and the mesh container to cones,
-  spheres and tori. Run it on the drybox axle and `f_long_d8_l12` once those
-  fixtures are available. A smaller next win is to try the planar
-  `build_faceted_shell` inside the CAD worker so a page needs only one
-  runtime for files below 100,000 triangles.
+  disposable worker and produce analytic cones, spheres, tori and freeform
+  patches instead of the faceted fallback. Run it on the drybox axle and
+  `f_long_d8_l12` once those fixtures are available. A smaller next win is to
+  try the planar six-plane check inside the CAD worker so a page needs only
+  one runtime for files below 100,000 triangles.
 
 The web code is AGPL-3.0. See [LICENSE](../LICENSE), [upstream
 attribution](../NOTICE.md) and [dependency notices](../THIRD_PARTY_NOTICES.md).
