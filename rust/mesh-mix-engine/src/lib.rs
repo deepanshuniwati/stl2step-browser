@@ -204,7 +204,7 @@ pub fn convert_stl_bytes_with_progress_hint(
             hinted = Some((document, out));
         }
     }
-    let shape_hint = hinted.is_some();
+    let shape_hint = fast_path == Some("sphere");
 
     // Fast path first. Only a shape that is open or cannot be recognised is
     // handed to the repair pipeline.

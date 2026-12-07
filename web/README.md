@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=17` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=18` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -192,15 +192,15 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 
 | Input | Browser result | Independent native STEP check | Browser time |
 |---|---|---|---:|
-| 40 × 30 × 20 block, 12 triangles | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 0.24 s |
-| Flanged bushing, 1,260 triangles | 1 solid, 3 planes + 3 cylinders | valid; radii 5/12/17 mm; 34 × 34 × 12; 6,308.318061 mm³ | 0.32 s |
-| Dimension-varied bushing, X axis, translated | 1 solid, 3 planes + 3 cylinders | valid; radii 4/9/13 mm; 10 × 26 × 26; 2,871.412791 mm³ | 0.20 s |
-| Cone frustum, 1,052 triangles | 1 solid, 2 planes + 1 cone | valid; 16 × 16 × 12; 1,218.937937 mm³ (exact frustum) | 0.83 s |
-| Torus, 22,050 triangles | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928076 mm³ (exact torus) | 0.84 s |
-| Sphere, 5,618 triangles | 1 solid, 1 sphere | valid; 20 × 20 × 20; 4,188.790283 mm³ | 0.86 s |
+| 40 × 30 × 20 block, 12 triangles | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 0.03 s (box fast path) |
+| Flanged bushing, 1,260 triangles | 1 solid, 3 planes + 3 cylinders | valid; radii 5/12/17 mm; 34 × 34 × 12; 6,308.318061 mm³ | 0.93 s |
+| Dimension-varied bushing, X axis, translated | 1 solid, 3 planes + 3 cylinders | valid; radii 4/9/13 mm; 10 × 26 × 26; 2,871.412791 mm³ | 0.21 s |
+| Cone frustum, 1,052 triangles | 1 solid, 2 planes + 1 cone | valid; 16 × 16 × 12; 1,218.937950 mm³ | 0.52 s (cone fast path) |
+| Torus, 22,050 triangles | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928093 mm³ | 0.32 s (torus fast path) |
+| Sphere, 5,618 triangles | 1 solid, 1 sphere | valid; 20 × 20 × 20; 4,188.790205 mm³ | 0.06 s (sphere hint) |
 | Sphere, 327,680 triangles + GPU hint | 1 solid, 1 sphere | valid; 2 × 2 × 2; 4.188790 mm³ | 0.925 s (137.9 s native without hint) |
 | 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 4.98 s |
-| Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.3 s |
+| Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.1 s (torus fast path) |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 93.9 s browser, 19 s native |
 
 The conversion Wasm module is about 5.78 MB (uncompressed) and is built from
@@ -365,19 +365,20 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
   types and volume. It does not yet reproduce the desktop’s two-way distance,
   normal and mesh-kind verdict, certainty, second check or two-version
   fallback.
-- **UI**: no mesh/STEP preview, face colours, stage progress or fault report.
-  Conversion is fast enough that progress is less urgent, but errors are
-  currently one message.
+- **UI**: the WebGPU STL preview and stage progress are in place; there is no
+  STEP preview, face colouring, or full per-fault report yet.
 - **Multi-body and 3MF projects**: `ogeom` can return a compound for disjoint
   pieces, but the UI and report are written for one solid.
 - **Large freeform meshes are single-threaded**: the 50,820-triangle wavy
-  wall took 94 s in the browser (19 s natively). A conventional 2,000–5,000
-  triangle CAD part is sub-second; very dense freeform scans need a larger
-  deadline or a decimation step.
+  wall took 94 s in the browser (19 s natively). Single sphere, box, cylinder,
+  cone and torus meshes now bypass general recognition; multi-feature CAD
+  parts and freeform scans still need a larger deadline or a future
+  coarse-proxy/decimation step.
 
-The next implementation steps are, in order: OBJ/PLY/3MF input,
-fidelity/judge parity, Smooth, and feature recognition. Mesh repair is now in
-place for the common local defects.
+The next implementation steps are: extrusion/revolution fast paths, a coarse
+proxy plus exact refit for multi-feature CAD, an explicit fast faceted mode,
+OBJ/PLY/3MF input, fidelity/judge parity, Smooth, and feature recognition.
+Mesh repair is in place for the common local defects.
 
 ## License
 
