@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=10` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=15` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -87,10 +87,18 @@ does not carry a graphics stack. It provides:
 - a WGSL compute preflight over every triangle, returning triangle count,
   degenerate count, mesh surface area and signed mesh volume.
 
-The add-on is about 0.42 MB of Wasm. On the 1,000,000-triangle block the GPU
+The add-on is about 0.43 MB of Wasm. On the 1,000,000-triangle block the GPU
 preview plus preflight added about one second to the 4.4 s conversion. The
 preflight measures the raw STL mesh, not the reconstructed B-rep; the two
 volumes differ slightly because the B-rep is exact while the mesh is faceted.
+
+The preflight also checks whether every triangle's vertices sit on one sphere
+and every non-degenerate normal points away from its centre. That gives the
+engine a **sphere hint**. The engine verifies the hint itself, then builds an
+exact sphere instead of running general recognition. A 327,680-triangle sphere
+took 137.9 s through general recognition natively; in the browser with the GPU
+hint it took **0.925 s** and produced a valid one-sphere STEP with volume
+4.188790 mm³. Non-spheres fall through to the normal path.
 
 If `navigator.gpu` is missing, the canvas is hidden and the page says so; the
 Rust/WASM conversion still runs. The page grants `'wasm-unsafe-eval'` in its
@@ -123,8 +131,9 @@ The JSON report carries `repair.holes_filled`, `large_holes_filled`,
 `holes_unfilled`, `degenerate_removed`, `duplicate_removed`,
 `windings_flipped`, `vertices_welded`, `border_stitched`, `cracks_sealed`,
 `open_edges`, `non_manifold_edges`, `self_intersections_found` and
-`self_intersections_resolved`; the UI says `Repaired: …`. It also reports
-per-stage `timings` and the worker sends progress (`reading STL`,
+`self_intersections_resolved`; the UI says `Repaired: …`. `shape_hint` says
+whether the GPU sphere hint was used. It also reports per-stage `timings` and
+the worker sends progress (`reading STL`,
 `recognising surfaces`, `repairing mesh`, `measuring volume`, `writing STEP`,
 `checking STEP`) to the status line.
 
@@ -155,13 +164,14 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Cone frustum, 1,052 triangles | 1 solid, 2 planes + 1 cone | valid; 16 × 16 × 12; 1,218.937937 mm³ (exact frustum) | 0.83 s |
 | Torus, 22,050 triangles | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928076 mm³ (exact torus) | 0.84 s |
 | Sphere, 5,618 triangles | 1 solid, 1 sphere | valid; 20 × 20 × 20; 4,188.790283 mm³ | 0.86 s |
+| Sphere, 327,680 triangles + GPU hint | 1 solid, 1 sphere | valid; 2 × 2 × 2; 4.188790 mm³ | 0.925 s (137.9 s native without hint) |
 | 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 4.94 s |
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.3 s |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 93.9 s browser, 19 s native |
 
-The conversion Wasm module is about 5.62 MB (uncompressed) and is built from
+The conversion Wasm module is about 5.65 MB (uncompressed) and is built from
 `ogeom` and its dependencies. The optional WebGPU preview module is about
-0.42 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
+0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
 ### Large files and stage timings
 
@@ -178,6 +188,7 @@ Measured on the freeform wavy wall:
 | 50,820 triangles, native | 0.03 s | 19.5 s | 0.39 s | 0.002 s | 0.05 s | 20.0 s |
 | 152,460 triangles, browser | 0.13 s | 160.1 s | 3.5 s | 0.01 s | 0.21 s | 164.6 s |
 | 1,000,000-triangle block, native | 0.55 s | 2.62 s | 0.001 s | 0.0002 s | 0.001 s | 3.18 s |
+| 327,680-triangle sphere, browser + GPU hint | 0.28 s | 0.047 s | 0.004 s | 0.003 s | 0.023 s | 0.36 s |
 
 Recognition (`ogeom::algo::solid_from_mesh`) is the dominant cost on freeform
 meshes: 97% of the 50k wavy wall and 97% of the 152k browser run. STL loading,
@@ -192,7 +203,9 @@ and reading back a 50 MB mesh would add its own cost. A usable WebGPU path
 would need a separate algorithm, a CPU fallback for browsers without WebGPU,
 and a much larger validation suite. The next speed work should target freeform
 recognition itself, or offer an explicitly labelled fast faceted mode, rather
-than putting the existing kernel on the GPU.
+than putting the existing kernel on the GPU. The one GPU shape classifier that
+does pay off is the sphere hint described above; it bypasses general
+recognition only when the mesh verifies as a single sphere.
 
 ## Reproduce verification
 
@@ -215,6 +228,7 @@ With the static server running:
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust open http://127.0.0.1:8765/web/ --browser=chrome
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-rust-all.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu.js
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-sphere.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-fallback.js
 ```
 
@@ -226,6 +240,8 @@ The acceptance tests are:
 - `browser-dense.js` — 1,000,000-triangle block.
 - `browser-gpu.js` — WebGPU preview and compute preflight on the sample and
   flanged bushing; verifies the mesh volume and interaction.
+- `browser-gpu-sphere.js` — GPU normal/vertex preflight recognizes a sphere and
+  the engine uses the exact-sphere fast path.
 - `browser-gpu-fallback.js` — hides the GPU preview and still converts when
   `navigator.gpu` is unavailable.
 - `browser-repair.js` — open, duplicate, degenerate, shattered, fin,

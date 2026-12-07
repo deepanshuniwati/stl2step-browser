@@ -1,4 +1,4 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=10";
+import {setupGpuPreview} from "./gpu-preview.js?v=15";
 
 const picker = document.querySelector("#stl");
 const convertButton = document.querySelector("#convert");
@@ -118,7 +118,8 @@ function showRustResult(data) {
   const summary = good
     ? `Verified one solid with ${faceSummary(report)}`
     : `The Rust engine exported a STEP with warnings: ${faceSummary(report)}`;
-  setStatus(`${summary}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³.` +
+  const hintNote = report.shape_hint ? " · exact sphere from GPU hint" : "";
+  setStatus(`${summary}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³${hintNote}.` +
     repairSummary(report), !good);
   offerDownload([data.step]);
   window.meshMixLastResult = {mode: "rust", report, step: data.step};
@@ -145,9 +146,9 @@ function rustTimeout(bytes) {
   return Math.min(1_200_000, 120_000 + extra);
 }
 
-async function convertRust(bytes, token) {
+async function convertRust(bytes, token, hint = null) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=10");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=15");
   rustEngine ??= takeIdleEngine();
   try {
     const timeout = rustTimeout(bytes);
@@ -161,6 +162,7 @@ async function convertRust(bytes, token) {
         if (token !== runToken) return;
         setStatus(`${stage.charAt(0).toUpperCase()}${stage.slice(1)}…`);
       },
+      hint,
     );
     const engine = rustEngine;
     rustEngine = undefined;
@@ -249,16 +251,18 @@ async function run(getFile) {
     const bytes = await file.arrayBuffer();
     if (token !== runToken) return;
     const preview = await ensureGpuPreview();
+    let hint = null;
     if (preview && token === runToken) {
       try {
-        await preview.load(bytes, file.name);
+        const analysis = await preview.load(bytes, file.name);
+        hint = analysis?.hint ? JSON.stringify(analysis.hint) : null;
       } catch (error) {
         console.warn("GPU preview failed; conversion continues.", error);
       }
     }
     if (token !== runToken) return;
     setStatus("Converting with the Rust/WASM engine…");
-    const data = await convertRust(bytes, token);
+    const data = await convertRust(bytes, token, hint);
     if (token !== runToken) return;
     showRustResult(data);
   } catch (error) {

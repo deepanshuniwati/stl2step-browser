@@ -7,11 +7,14 @@
 
 mod repair;
 
-use ogeom::algo::{MeshSolid, MeshSolidOptions, solid_from_mesh, volume_properties};
+use ogeom::algo::{
+    MeshSolid, MeshSolidOptions, MeshSolidReport, make_sphere, solid_from_mesh, volume_properties,
+};
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
 use ogeom::geom::SurfaceGeometry;
 use ogeom::io::stl;
+use ogeom::math::{Direction, Frame, Point};
 use ogeom::mesh::Deflection;
 use ogeom::topo::{ShapeType, Triangulation, explore_unique};
 use wasm_bindgen::prelude::*;
@@ -45,6 +48,74 @@ fn build_document(
     Ok((document, out))
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SphereHint {
+    center: [f64; 3],
+    radius: f64,
+}
+
+fn parse_sphere_hint(text: &str) -> Option<SphereHint> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if value.get("kind")?.as_str()? != "sphere" {
+        return None;
+    }
+    let center = value.get("center")?.as_array()?;
+    if center.len() != 3 {
+        return None;
+    }
+    let center = [
+        center[0].as_f64()?,
+        center[1].as_f64()?,
+        center[2].as_f64()?,
+    ];
+    let radius = value.get("radius")?.as_f64()?;
+    if !radius.is_finite() || radius <= 0.0 {
+        return None;
+    }
+    Some(SphereHint { center, radius })
+}
+
+/// Build an exact sphere when the browser's GPU preflight says the mesh is
+/// one. The engine verifies every vertex and the closedness itself; the hint
+/// only chooses which reconstruction to try first.
+fn sphere_from_hint(
+    mesh: &Triangulation,
+    hint: SphereHint,
+    tol: Tolerances,
+) -> Option<(Document, MeshSolid)> {
+    if !mesh.is_closed() {
+        return None;
+    }
+    let center = Point::new(hint.center[0], hint.center[1], hint.center[2]);
+    let tolerance = (hint.radius * 1e-3).max(1e-6);
+    if mesh
+        .positions
+        .iter()
+        .any(|point| (point.distance(center) - hint.radius).abs() > tolerance)
+    {
+        return None;
+    }
+    let frame = Frame::new(center, Direction::Z, Direction::X, tol).ok()?;
+    let mut document = Document::new();
+    let built = make_sphere(document.model_mut(), frame, hint.radius, tol).ok()?;
+    let report = MeshSolidReport {
+        triangles: mesh.triangles.len(),
+        faces: 1,
+        curved_faces: 1,
+        shells: 1,
+        ..MeshSolidReport::default()
+    };
+    Some((
+        document,
+        MeshSolid {
+            shape: built.shape,
+            closed: true,
+            coplanar_distance: 0.0,
+            report,
+        },
+    ))
+}
+
 fn diagonal(mesh: &Triangulation) -> f64 {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
@@ -62,14 +133,22 @@ fn diagonal(mesh: &Triangulation) -> f64 {
 /// Returns the STEP bytes and a small JSON report. The caller must treat the
 /// report as untrusted text; it is generated here, not read from the file.
 pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
-    convert_stl_bytes_with_progress(bytes, &mut |_| {})
+    convert_stl_bytes_with_progress_hint(bytes, "", &mut |_| {})
 }
 
-/// Convert STL bytes, reporting each long stage to the caller. The callback
-/// is used by the browser worker to keep the page informed; native callers
-/// pass a no-op.
+/// Convert STL bytes, reporting each long stage to the caller.
 pub fn convert_stl_bytes_with_progress(
     bytes: &[u8],
+    progress: &mut dyn FnMut(&str),
+) -> Result<(Vec<u8>, String), String> {
+    convert_stl_bytes_with_progress_hint(bytes, "", progress)
+}
+
+/// Convert STL bytes with an optional JSON shape hint from the WebGPU
+/// preflight. The hint is only a first choice; the engine verifies it.
+pub fn convert_stl_bytes_with_progress_hint(
+    bytes: &[u8],
+    hint_json: &str,
     progress: &mut dyn FnMut(&str),
 ) -> Result<(Vec<u8>, String), String> {
     let total_start = Instant::now();
@@ -98,46 +177,67 @@ pub fn convert_stl_bytes_with_progress(
         .max(1e-9);
     let mut repair_report: Option<repair::RepairReport> = None;
 
+    // The browser's GPU preflight may have recognized a sphere. The engine
+    // verifies the hint against the mesh before using it; a wrong hint just
+    // falls through to normal reconstruction.
+    let hinted = if let Some(hint) = parse_sphere_hint(hint_json) {
+        progress("checking shape hint");
+        let stage = Instant::now();
+        let pair = sphere_from_hint(&mesh, hint, tol);
+        if pair.is_some() {
+            timings.recognize_ms = elapsed_ms(stage);
+        }
+        pair
+    } else {
+        None
+    };
+
     // Fast path first. Only a shape that is open or cannot be recognised is
     // handed to the repair pipeline.
-    progress("recognising surfaces");
-    let stage = Instant::now();
-    let first = build_document(&mesh, &options, tol);
-    timings.recognize_ms = elapsed_ms(stage);
-    let (mut document, out) = match first {
-        Ok(pair) if pair.1.closed => pair,
-        first => {
-            progress("repairing mesh");
-            let stage = Instant::now();
-            let (repaired, report) = repair::repair(&mesh, weld, original_diagonal, tol);
-            timings.repair_ms = elapsed_ms(stage);
-            if !report.closed {
-                let first_error = first.err().unwrap_or_else(|| {
-                    "the mesh is open and the repair could not close it".to_string()
-                });
-                return Err(format!(
-                    "{first_error}. Repair left {} open edge(s) and {} non-manifold edge(s); \
+    let shape_hint = hinted.is_some();
+    let (mut document, out) = if let Some(pair) = hinted {
+        pair
+    } else {
+        progress("recognising surfaces");
+        let stage = Instant::now();
+        let first = build_document(&mesh, &options, tol);
+        timings.recognize_ms = elapsed_ms(stage);
+        match first {
+            Ok(pair) if pair.1.closed => pair,
+            first => {
+                progress("repairing mesh");
+                let stage = Instant::now();
+                let (repaired, report) = repair::repair(&mesh, weld, original_diagonal, tol);
+                timings.repair_ms = elapsed_ms(stage);
+                if !report.closed {
+                    let first_error = first.err().unwrap_or_else(|| {
+                        "the mesh is open and the repair could not close it".to_string()
+                    });
+                    return Err(format!(
+                        "{first_error}. Repair left {} open edge(s) and {} non-manifold edge(s); \
                      {} hole(s) could not be filled and {} self-intersection(s) were found.",
-                    report.open_edges,
-                    report.non_manifold_edges,
-                    report.holes_unfilled,
-                    report.self_intersections_found
-                ));
+                        report.open_edges,
+                        report.non_manifold_edges,
+                        report.holes_unfilled,
+                        report.self_intersections_found
+                    ));
+                }
+                mesh = repaired;
+                repair_report = Some(report);
+                progress("recognising surfaces");
+                let stage = Instant::now();
+                let pair = build_document(&mesh, &options, tol).map_err(|error| {
+                    format!("{error}. Repair closed the mesh but recognition failed.")
+                })?;
+                timings.recognize_ms += elapsed_ms(stage);
+                if !pair.1.closed {
+                    return Err(
+                        "The repair closed the mesh, but the recognised solid is still open."
+                            .into(),
+                    );
+                }
+                (pair.0, pair.1)
             }
-            mesh = repaired;
-            repair_report = Some(report);
-            progress("recognising surfaces");
-            let stage = Instant::now();
-            let pair = build_document(&mesh, &options, tol).map_err(|error| {
-                format!("{error}. Repair closed the mesh but recognition failed.")
-            })?;
-            timings.recognize_ms += elapsed_ms(stage);
-            if !pair.1.closed {
-                return Err(
-                    "The repair closed the mesh, but the recognised solid is still open.".into(),
-                );
-            }
-            (pair.0, pair.1)
         }
     };
     let out = out;
@@ -235,6 +335,7 @@ pub fn convert_stl_bytes_with_progress(
         "triangles": original_triangles,
         "repaired_triangles": mesh.triangles.len(),
         "repair": repair_report,
+        "shape_hint": shape_hint,
         "faces": out.report.faces,
         "curved_faces": out.report.curved_faces,
         "patch_faces": out.report.patch_faces,
@@ -309,10 +410,20 @@ pub fn convert_with_progress(
     bytes: &[u8],
     progress: js_sys::Function,
 ) -> Result<Conversion, JsValue> {
+    convert_with_progress_and_hint(bytes, progress, "")
+}
+
+/// As [`convert_with_progress`], with an optional GPU shape hint.
+#[wasm_bindgen]
+pub fn convert_with_progress_and_hint(
+    bytes: &[u8],
+    progress: js_sys::Function,
+    hint: &str,
+) -> Result<Conversion, JsValue> {
     let mut report = |stage: &str| {
         let _ = progress.call1(&JsValue::NULL, &JsValue::from_str(stage));
     };
-    convert_stl_bytes_with_progress(bytes, &mut report)
+    convert_stl_bytes_with_progress_hint(bytes, hint, &mut report)
         .map(|(step, report)| Conversion { step, report })
         .map_err(|error| JsValue::from_str(&error))
 }

@@ -69,6 +69,12 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 "#;
 
+#[derive(Clone, Copy)]
+struct SphereHint {
+    center: [f64; 3],
+    radius: f64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct CameraUniform {
@@ -96,6 +102,7 @@ pub struct GpuPreview {
     center: Vec3,
     radius: f32,
     bounds: [f32; 6],
+    sphere: Option<SphereHint>,
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -163,6 +170,41 @@ fn bounds(vertices: &[[f32; 4]]) -> ([f32; 6], Vec3, f32) {
     let center = (lo + hi) * 0.5;
     let radius = ((hi - lo).length() * 0.5).max(1e-4);
     ([lo.x, lo.y, lo.z, hi.x, hi.y, hi.z], center, radius)
+}
+
+fn sphere_hint(vertices: &[[f32; 4]], center: Vec3, radius: f32) -> Option<SphereHint> {
+    if vertices.len() < 12 || !radius.is_finite() || radius <= 0.0 {
+        return None;
+    }
+    let tolerance = (radius as f64 * 1e-3).max(1e-6);
+    for vertex in vertices {
+        let point = Vec3::new(vertex[0], vertex[1], vertex[2]);
+        if (point.distance(center) - radius).abs() as f64 > tolerance {
+            return None;
+        }
+    }
+    // A sphere has outward-facing triangles: the winding normal must point
+    // away from the centre. Reject a sphere of inward or mixed winding; the
+    // normal recognition path handles those.
+    for triangle in vertices.chunks_exact(3) {
+        let points = [
+            Vec3::new(triangle[0][0], triangle[0][1], triangle[0][2]),
+            Vec3::new(triangle[1][0], triangle[1][1], triangle[1][2]),
+            Vec3::new(triangle[2][0], triangle[2][1], triangle[2][2]),
+        ];
+        let normal = (points[1] - points[0]).cross(points[2] - points[0]);
+        if normal.length_squared() <= 1e-20 {
+            continue;
+        }
+        let centroid = (points[0] + points[1] + points[2]) / 3.0;
+        if normal.dot(centroid - center) <= 0.0 {
+            return None;
+        }
+    }
+    Some(SphereHint {
+        center: [center.x as f64, center.y as f64, center.z as f64],
+        radius: radius as f64,
+    })
 }
 
 impl GpuPreview {
@@ -487,6 +529,7 @@ pub async fn create_preview(canvas: HtmlCanvasElement) -> Result<GpuPreview, JsV
         center: Vec3::ZERO,
         radius: 1.0,
         bounds: [0.0; 6],
+        sphere: None,
         yaw: 0.7,
         pitch: 0.38,
         zoom: 1.0,
@@ -537,6 +580,12 @@ impl GpuPreview {
         self.center = center;
         self.radius = radius;
         self.bounds = bounds;
+        let sphere_radius = ((bounds[3] - bounds[0])
+            .max(bounds[4] - bounds[1])
+            .max(bounds[5] - bounds[2])
+            * 0.5)
+            .max(1e-4);
+        self.sphere = sphere_hint(&vertices, center, sphere_radius);
         self.yaw = 0.7;
         self.pitch = 0.38;
         self.zoom = 1.0;
@@ -545,6 +594,11 @@ impl GpuPreview {
             "triangles": triangle_count,
             "vertices": vertices.len(),
             "bounds": bounds,
+            "hint": self.sphere.map(|sphere| serde_json::json!({
+                "kind": "sphere",
+                "center": sphere.center,
+                "radius": sphere.radius,
+            })),
             "adapter": self.adapter,
         })
         .to_string())
@@ -675,6 +729,15 @@ impl GpuPreview {
             "area": area,
             "volume": volume,
             "degenerate": degenerate,
+            "hint": if volume > 0.0 {
+                self.sphere.map(|sphere| serde_json::json!({
+                    "kind": "sphere",
+                    "center": sphere.center,
+                    "radius": sphere.radius,
+                }))
+            } else {
+                None
+            },
             "adapter": self.adapter,
         })
         .to_string())

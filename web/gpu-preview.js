@@ -101,8 +101,8 @@ export async function setupGpuPreview() {
   }
   setStatus("GPU: starting WebGPU…");
   try {
-    const {default: init, create_preview} = await import("./gpu-engine/mesh_mix_gpu.js?v=10");
-    await init({module_or_path: new URL("./gpu-engine/mesh_mix_gpu_bg.wasm?v=10", import.meta.url)});
+    const {default: init, create_preview} = await import("./gpu-engine/mesh_mix_gpu.js?v=15");
+    await init({module_or_path: new URL("./gpu-engine/mesh_mix_gpu_bg.wasm?v=15", import.meta.url)});
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
     canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
@@ -123,7 +123,8 @@ export async function setupGpuPreview() {
             `GPU preflight: ${analysis.triangles.toLocaleString()} triangles · ` +
             `${analysis.degenerate.toLocaleString()} degenerate · ` +
             `${Math.abs(analysis.volume).toFixed(3)} mm³ mesh volume · ` +
-            `${analysis.area.toFixed(1)} mm² surface.`;
+            `${analysis.area.toFixed(1)} mm² surface` +
+            `${analysis.hint ? ` · ${analysis.hint.kind} hint` : ""}.`;
           setStatus(`GPU: WebGPU · ${analysis.adapter || preview.adapter || "browser GPU"}`);
           return analysis;
         } catch (error) {
