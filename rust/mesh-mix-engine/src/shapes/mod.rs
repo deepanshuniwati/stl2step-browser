@@ -25,10 +25,36 @@ pub(crate) fn try_build(
     if !mesh.is_closed() {
         return None;
     }
+    // The box check is O(1) for anything that is not twelve triangles, so it
+    // runs first and adds nothing to the large-mesh path.
+    if let Some(box_shape) = boxy::detect(mesh, tol) {
+        return Some(box_shape);
+    }
+
+    // A solid that fills most of its bounding box is not a cylinder, cone or
+    // torus; those fill at most pi/4, 1/3 and about 0.59 respectively. This
+    // cheap gate keeps a dense box from paying for three full primitive fits.
+    if fill_ratio(mesh).is_some_and(|fill| fill > 0.92) {
+        return None;
+    }
+
     cylinder::detect(mesh, tol)
         .or_else(|| cone::detect(mesh, tol))
         .or_else(|| torus::detect(mesh, tol))
-        .or_else(|| boxy::detect(mesh, tol))
+}
+
+/// The signed volume's share of the bounding box, if the box is not degenerate.
+fn fill_ratio(mesh: &Triangulation) -> Option<f64> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for point in &mesh.positions {
+        for (axis, value) in [point.x, point.y, point.z].into_iter().enumerate() {
+            lo[axis] = lo[axis].min(value);
+            hi[axis] = hi[axis].max(value);
+        }
+    }
+    let volume = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
+    (volume.is_finite() && volume > 0.0).then(|| mesh.volume().abs() / volume)
 }
 
 /// Package a primitive built by one detector as a `MeshSolid` without

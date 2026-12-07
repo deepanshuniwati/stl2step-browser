@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=15` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=17` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -104,6 +104,40 @@ If `navigator.gpu` is missing, the canvas is hidden and the page says so; the
 Rust/WASM conversion still runs. The page grants `'wasm-unsafe-eval'` in its
 Content-Security-Policy so the main-thread preview module can be instantiated.
 WebGPU requires a secure context, which `127.0.0.1` and `localhost` satisfy.
+
+### Exact primitive fast paths
+
+Before general recognition, the engine checks whether the closed mesh is one
+exact primitive. Each detector verifies the whole mesh and returns `None`
+unless it is certain; a failed check falls through to the old path unchanged.
+
+| Shape | Detector | Verified browser result |
+|---|---|---|
+| Sphere | GPU vertex/normal hint, engine verifies | 327,680 triangles: 0.925 s, one sphere, 4.188790 mm³ |
+| Box | 8 corners, 12 triangles, 6 orthogonal planes | 0.03 s, six planes, 24,000 mm³ |
+| Cylinder | axis/radius/cap fit with whole-mesh verification | 0.01 s, 2 planes + 1 cylinder, 6,283.185329 mm³ |
+| Cone/frustum | cap circles, axis, conical surface verification | 0.01 s, 1 plane + 1 cone, 2,094.395110 mm³ |
+| Torus | PCA axis, Gauss-Newton R/r fit, whole-mesh verification | 0.05 s, one torus, 3,789.928015 mm³ |
+
+Every shape is tested axis-aligned and rotated/translated, and the generated
+STEPs are independently read back with native OCP. The JSON report carries
+`fast_path` (`"sphere"`, `"box"`, `"cylinder"`, `"cone"` or `"torus"`), and the
+UI says `exact … fast path`.
+
+The checks are deliberately strict:
+
+- box: exactly 12 triangles and 8 corners; chamfers, holes and extra
+  tessellation are rejected;
+- cylinder: flat caps and a whole-mesh radial/volume check; a regular 6+-sided
+  prism can be geometrically indistinguishable from a coarse cylinder;
+- cone: right circular cones/frustums only; coarse faceting and oblique cones
+  fall back;
+- torus: full ring tori only; horn/spindle, partial and noisy tori fall back;
+- sphere: closed, outward-wound, all vertices on one radius.
+
+Extrusion/revolution fast paths (the wavy-profile class) are not included yet.
+The current 1,000,000-triangle block still takes the general path; the added
+primitive checks cost about 0.4–0.6 s there.
 
 ### Mesh repair
 
@@ -165,11 +199,11 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 22,050 triangles | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928076 mm³ (exact torus) | 0.84 s |
 | Sphere, 5,618 triangles | 1 solid, 1 sphere | valid; 20 × 20 × 20; 4,188.790283 mm³ | 0.86 s |
 | Sphere, 327,680 triangles + GPU hint | 1 solid, 1 sphere | valid; 2 × 2 × 2; 4.188790 mm³ | 0.925 s (137.9 s native without hint) |
-| 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 4.94 s |
+| 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 4.98 s |
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.3 s |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 93.9 s browser, 19 s native |
 
-The conversion Wasm module is about 5.65 MB (uncompressed) and is built from
+The conversion Wasm module is about 5.78 MB (uncompressed) and is built from
 `ogeom` and its dependencies. The optional WebGPU preview module is about
 0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
@@ -187,7 +221,7 @@ Measured on the freeform wavy wall:
 |---|---:|---:|---:|---:|---:|---:|
 | 50,820 triangles, native | 0.03 s | 19.5 s | 0.39 s | 0.002 s | 0.05 s | 20.0 s |
 | 152,460 triangles, browser | 0.13 s | 160.1 s | 3.5 s | 0.01 s | 0.21 s | 164.6 s |
-| 1,000,000-triangle block, native | 0.55 s | 2.62 s | 0.001 s | 0.0002 s | 0.001 s | 3.18 s |
+| 1,000,000-triangle block, native | 0.48 s | 2.33 s | 0.001 s | 0.0003 s | 0.002 s | 3.34 s |
 | 327,680-triangle sphere, browser + GPU hint | 0.28 s | 0.047 s | 0.004 s | 0.003 s | 0.023 s | 0.36 s |
 
 Recognition (`ogeom::algo::solid_from_mesh`) is the dominant cost on freeform
@@ -220,6 +254,7 @@ Generate the fixtures with Python 3.14 and native OCP:
 .\web\runtime\native\Scripts\python.exe web/tests/make_dense_block.py output/playwright/dense-block.stl
 .\web\runtime\native\Scripts\python.exe web/tests/make_broken.py
 .\web\runtime\native\Scripts\python.exe web/tests/make_user_scale.py
+.\web\runtime\native\Scripts\python.exe web/tests/make_primitives.py
 ```
 
 With the static server running:
@@ -229,6 +264,7 @@ npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust o
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-rust-all.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-sphere.js
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-primitives.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-fallback.js
 ```
 
@@ -242,6 +278,8 @@ The acceptance tests are:
   flanged bushing; verifies the mesh volume and interaction.
 - `browser-gpu-sphere.js` — GPU normal/vertex preflight recognizes a sphere and
   the engine uses the exact-sphere fast path.
+- `browser-primitives.js` — box, cylinder, cone and torus, axis-aligned and
+  rotated; each must report its exact `fast_path` and produce a solid.
 - `browser-gpu-fallback.js` — hides the GPU preview and still converts when
   `navigator.gpu` is unavailable.
 - `browser-repair.js` — open, duplicate, degenerate, shattered, fin,
@@ -269,6 +307,10 @@ Independent native checks:
 .\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-fin.step fin
 .\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-tjunction.step tjunction
 .\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-selfint.step selfint
+.\web\runtime\native\Scripts\python.exe web/tests/verify_primitives.py output/playwright/browser-box-primitive.step box
+.\web\runtime\native\Scripts\python.exe web/tests/verify_primitives.py output/playwright/browser-cylinder-primitive.step cylinder
+.\web\runtime\native\Scripts\python.exe web/tests/verify_primitives.py output/playwright/browser-cone-primitive.step cone
+.\web\runtime\native\Scripts\python.exe web/tests/verify_primitives.py output/playwright/browser-torus-primitive.step torus
 .\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-torus-2560.step torus
 .\web\runtime\native\Scripts\python.exe web/tests/verify_valid_solid.py output/playwright/browser-tjunction.step output/playwright/browser-fin.step
 ```
