@@ -27,13 +27,13 @@ temporary in-memory files after each job.
 
 The worker loads the upstream `mmm.meshio` STL reader, vertex weld,
 half-edge topology, connected-component and winding functions. It calls
-the desktop Exact preset's `build_faceted_shell`, moved unchanged from
+the desktop planar fallback's `build_faceted_shell`, moved unchanged from
 `mmm.pipeline` to `mmm.faceted` so the browser can import it independently.
 The builder runs `mmm.planar.planar_regions`, `mmm.topology.RegionGraph`,
 and `mmm.brep.BRepAssembler`. On the fixture these merge the twelve
 triangles into six planes and build faces with shared edges. The worker
 calls upstream `mmm.brep.make_solid` and uses `mmm.stepio` to write AP214,
-read the STEP back and check the solid and its volume. The desktop CLI
+read the STEP back and check the solid and its volume. The desktop pipeline
 continues to use the same builder. The browser entry point supplies the
 strict STL intake, supported-shape checks and round-trip acceptance.
 

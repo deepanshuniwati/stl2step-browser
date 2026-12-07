@@ -1,4 +1,4 @@
-"""Build planar B-rep faces from the Exact preset’s coplanar mesh regions."""
+"""Build planar B-rep faces from coplanar mesh regions."""
 # Extracted from Mesh Mix-S2C engine/mmm/pipeline.py at 0796119, AGPL-3.0.
 # Manifold Mesh Mix (c) 2026 Tuna-The-First and Claude. See NOTICE.md.
 
