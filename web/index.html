@@ -12,10 +12,17 @@
 <body>
   <main>
     <h1>Mesh Mix-S2C</h1>
-    <p class="intro">Convert a closed, six-face mechanical STL to a solid STEP file in your browser.</p>
+    <p class="intro">Convert STL meshes to STEP files on this device.</p>
     <section aria-label="STL conversion">
       <label for="stl">Choose an STL file</label>
       <input id="stl" type="file" accept=".stl">
+      <div id="engine-options" class="engine-options" hidden>
+        <label for="engine-mode">Conversion engine</label>
+        <select id="engine-mode">
+          <option value="desktop">Desktop Auto</option>
+          <option value="browser">Browser planar</option>
+        </select>
+      </div>
       <div class="actions">
         <button id="convert" type="button" disabled>Convert to STEP</button>
         <button id="sample" type="button">Try sample block</button>
@@ -25,7 +32,7 @@
         <a id="download" hidden>Download STEP</a>
       </div>
     </section>
-    <p class="details">Binary STL up to 1 million triangles (50 MB) · ASCII STL up to 2 MiB · Coordinates in millimeters · Files stay on this device</p>
+    <p id="details" class="details">Closed solids with six planar faces · Binary STL up to 1 million triangles (50 MB) · ASCII STL up to 2 MiB · Coordinates in millimeters · Files stay on this device</p>
     <footer>
       <a href="https://github.com/deepanshuniwati/mesh-mix-s2c-web/tree/web/wasm-mvp">Source</a>
       <a href="../LICENSE">AGPL-3.0</a>

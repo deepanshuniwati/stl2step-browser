@@ -17,7 +17,7 @@ It's made for real-world files, including messy ones: CAD exports, coarse OpenSC
 
 ## Browser MVP
 
-Open a simple closed STL and download a solid STEP file locally in Chrome. See the [browser setup and verification](web/README.md) for the supported six-face models.
+Convert STLs in Chrome with the same local Desktop Auto engine used by the desktop app. A browser-only planar mode also runs on the static server. See the [browser setup and verification](web/README.md).
 
 ## What's new in 3.0
 

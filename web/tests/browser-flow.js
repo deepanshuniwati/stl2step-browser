@@ -27,7 +27,13 @@ async (page) => {
   await waitFor(/PASS: Python 3\.14\.2, OCP 8\.0\.1\.1, STEP write\/read, one valid solid/);
   results.push(await status.innerText());
 
-  await page.goto(origin + "/web/");
+  const [capability] = await Promise.all([
+    page.waitForResponse((response) => response.url() === origin + "/api/engine"),
+    page.goto(origin + "/web/"),
+  ]);
+  if (capability.ok() && (await capability.json()).desktop === true) {
+    await page.getByLabel("Conversion engine").selectOption("browser");
+  }
   await page.getByRole("button", {name: "Try sample block"}).click();
   await waitFor(/six planar faces\. 40 × 30 × 20 mm overall/);
   await saveStep("block.step");

@@ -1,15 +1,39 @@
 # Mesh Mix-S2C in the browser
 
-This milestone converts one closed STL shell with six planar CAD faces. The
-bundled 40 × 30 × 20 mm block comes from the scaled cube triangles in
+The web UI uses the same native Auto pipeline as the desktop app when
+started with the local launcher. It also offers a browser-only mode for
+closed STL shells with six planar CAD faces. The bundled 40 × 30 × 20 mm
+block comes from the scaled cube triangles in
 `tests/engine/test_engine_reading.py`, using the dimensions of `cad_cube`
-in `tests/make_models.py`. The browser accepts binary STL with up to
+in `tests/make_models.py`. Browser planar mode accepts binary STL with up to
 1,000,000 triangles (50,000,084 bytes) and ASCII STL up to 2 MiB.
 Export dense meshes as binary STL. Coordinates are interpreted as millimeters.
 
 ## Run locally
 
-From the repository root, with Python 3 and Chrome installed:
+### Desktop Auto for complex STLs
+
+With Python 3.14.7 and the desktop engine dependencies, run these commands
+from the repository root in PowerShell. If you already have an environment
+with the pinned dependencies, run the launcher with that Python instead.
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe web/serve.py
+```
+
+Stop the static server first if it is using port 8765.
+Open [the converter](http://127.0.0.1:8765/web/). **Desktop Auto** is selected
+by default when the launcher is running. The native engine receives the STL
+over loopback, uses temporary local files, and sends progress and the STEP
+back to the page. The launcher removes its temporary files when the job ends.
+This mode accepts STL files up to 50 MB and runs one job at a time. It uses
+the merged engine's Auto preset with its standard repair and validation.
+
+### Browser planar mode
+
+With Python 3 and Chrome installed:
 
 ```powershell
 python web/setup_runtime.py
@@ -22,9 +46,11 @@ the worker reopens and validates the exported bytes. The one-time setup
 downloads about 51 MiB. After setup the page reads its code and runtime
 from the local static server. The selected STL and generated STEP only
 pass between the browser page and the worker. The worker deletes its
-temporary in-memory files after each job.
+temporary in-memory files after each job. If you already have the Desktop
+Auto launcher running, select **Browser planar** in the page after running
+`python web/setup_runtime.py`. Both modes use the same UI.
 
-## Conversion and acceptance
+## Browser planar conversion and acceptance
 
 The worker loads the upstream `mmm.meshio` STL reader, vertex weld,
 half-edge topology, connected-component and winding functions. It calls
@@ -66,7 +92,8 @@ strict STL intake, supported-shape checks and round-trip acceptance.
 Chrome, creates an OCP box, writes STEP, reopens it and checks the solid.
 The actual conversion uses the chosen STL's vertices and topology.
 
-The next porting blocker is the desktop engine's child processes. The
+Running the desktop reconstruction entirely inside WebAssembly still
+depends on porting the desktop engine's child processes. The
 browser smoke test tried `subprocess.run` and received
 `OSError: [Errno 138] emscripten does not support processes.`
 `mmm.meshguard` starts a watched Python child for meshing and wire checks,
@@ -77,7 +104,22 @@ needs its own audit of native repair and simplification dependencies.
 
 ## Reproduce verification
 
-With the local server running, use Node.js and the Playwright CLI against
+### Desktop Auto
+
+Run the local launcher and use its Python environment for the fixture and
+native check. In a second PowerShell prompt at the repository root:
+
+```powershell
+New-Item -ItemType Directory -Force output/playwright | Out-Null
+python web/tests/flanged_bushing.py make output/playwright/flanged-bushing.stl
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-desktop open http://127.0.0.1:8765/web/ --browser=chrome
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-desktop run-code --filename web/tests/browser-desktop.js
+python web/tests/flanged_bushing.py verify output/playwright/flanged-bushing.step
+```
+
+### Browser planar
+
+With either local server running, use Node.js and the Playwright CLI against
 installed Chrome. From the repository root in PowerShell:
 
 ```powershell
@@ -109,6 +151,17 @@ python web/tests/verify_step.py output/playwright dense-block.step
 ```
 
 ## Verified results
+
+Desktop Auto converted a 1,260-triangle flanged bushing through the
+Chrome file picker on 2026-12-07. The downloaded STEP independently
+reopened as one valid solid. It matched the direct desktop Auto baseline:
+three planes, three cylinders of radii 5, 12 and 17 mm, spans of
+34 × 34 × 12 mm, and volume 6,308.318048 mm³. Chrome displayed native
+progress. It reported a malformed STL and cleared the prior download.
+The browser test allowed only loopback requests. The launcher also
+rejected a cross-origin POST and requests for checkout metadata.
+
+### Browser planar results
 
 On 2026-12-07, Google Chrome 158.0.8127.108 on Windows ran the full
 Playwright CLI 0.1.25 flow above. Playwright allowed only loopback GET

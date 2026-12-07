@@ -16,7 +16,9 @@ section {
   margin-top: 2rem;
 }
 label { display: block; font-weight: 650; margin-bottom: .55rem; }
-input { font: inherit; max-width: 100%; }
+input, select { font: inherit; max-width: 100%; }
+.engine-options { margin-top: 1.25rem; }
+select { padding: .35rem .5rem; border: 1px solid #8fa99e; border-radius: .35rem; }
 .actions, footer { display: flex; gap: .75rem; flex-wrap: wrap; }
 .actions { margin-top: 1.5rem; }
 button, #download {
