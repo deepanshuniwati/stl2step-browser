@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=18` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=19` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -118,11 +118,14 @@ unless it is certain; a failed check falls through to the old path unchanged.
 | Cylinder | axis/radius/cap fit with whole-mesh verification | 0.01 s, 2 planes + 1 cylinder, 6,283.185329 mm³ |
 | Cone/frustum | cap circles, axis, conical surface verification | 0.01 s, 1 plane + 1 cone, 2,094.395110 mm³ |
 | Torus | PCA axis, Gauss-Newton R/r fit, whole-mesh verification | 0.05 s, one torus, 3,789.928015 mm³ |
+| Extrusion | two parallel caps, profile loop, exact prism | 0.008–0.04 s, 8 planes, 1,840 mm³ |
+| Revolution | axis, meridian profile, exact full revolution | 0.01–0.03 s, 3 planes + 2 cylinders, 1,709.0264 mm³ |
 
-Every shape is tested axis-aligned and rotated/translated, and the generated
-STEPs are independently read back with native OCP. The JSON report carries
-`fast_path` (`"sphere"`, `"box"`, `"cylinder"`, `"cone"` or `"torus"`), and the
-UI says `exact … fast path`.
+The box, cylinder, cone, torus, extrusion and revolution paths are tested
+axis-aligned and rotated/translated; the sphere is tested through the GPU hint.
+Every generated STEP is independently read back with native OCP. The JSON
+report carries `fast_path` (`"sphere"`, `"box"`, `"cylinder"`, `"cone"`,
+`"torus"`, `"extrusion"` or `"revolution"`); the UI says `exact … fast path`.
 
 The checks are deliberately strict:
 
@@ -133,9 +136,17 @@ The checks are deliberately strict:
 - cone: right circular cones/frustums only; coarse faceting and oblique cones
   fall back;
 - torus: full ring tori only; horn/spindle, partial and noisy tori fall back;
-- sphere: closed, outward-wound, all vertices on one radius.
+- sphere: closed, outward-wound, all vertices on one radius;
+- extrusion: one outer profile loop, two planar caps, no through-holes and no
+  side wall subdivided between the caps;
+- revolution: straight-segment meridian profiles only. A mixed widening and
+  narrowing profile is deferred: `ogeom` currently emits negative cone
+  half-angles that OCP cannot construct. The 50k wavy profile extracts to 112
+  corners in ~0.25 s but takes the general path for this reason.
 
-Extrusion/revolution fast paths (the wavy-profile class) are not included yet.
+Extrusion and revolution fast paths are in place for their verified classes.
+The wavy freeform revolution remains on the general path until the cone-angle
+STEP-writer issue is fixed or the profile is split into positive-angle pieces.
 A 400,000-triangle cylinder takes the exact cylinder path in **0.62 s native**
 instead of general recognition. The current 1,000,000-triangle block still
 takes the general path; the added primitive checks cost about 0.4–0.6 s there
@@ -161,6 +172,32 @@ but produces 12,392 planar faces instead of four analytic faces, and on the
 torus it is slower than keeping recognition. The primitive fast paths avoid
 the expensive region finding entirely for their shapes; the next targets are
 dense single-region meshes and per-face build cost.
+
+### Phase 2 coarse proxy: measured no-go
+
+A prototype harness and full results are in
+[`rust/mesh-mix-engine/PHASE2.md`](../rust/mesh-mix-engine/PHASE2.md). It
+tested decimating first and running recognition on the proxy, with the intent
+of refitting exact surfaces to the original vertices.
+
+Result: **no-go for production** with the current public kernel APIs.
+
+- At reductions that save real time, surface types are lost: wavy at 20k
+  becomes 11,668 planes; the 20k/50k sphere becomes 19,891/49,525 planes.
+- At reductions that preserve all four wavy surfaces, the proxy is equal to or
+  slower than full recognition. A 100k sphere proxy took 164.8 s against
+  133.7 s full.
+- B-rep volume errors reached **33.1%** on a stepped fixture and **10.2%** on
+  a flange, even though the proxy mesh volume was close and no fallback was
+  reported.
+- The public APIs expose proxy vertex/region labels but no original-triangle
+  to proxy-triangle or face-to-region map, and no region-seeded build entry
+  point. The dominant cost, `MeshRegions::find`, must still run on the
+  original mesh.
+
+The prototype binary is retained for future kernel work. Production should
+target the existing region finder/build path, or add the kernel APIs listed in
+`PHASE2.md`, rather than wiring this proxy into the converter.
 
 ### Mesh repair
 
@@ -224,11 +261,11 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Sphere, 327,680 triangles + GPU hint | 1 solid, 1 sphere | valid; 2 × 2 × 2; 4.188790 mm³ | 0.925 s (137.9 s native without hint) |
 | 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 4.98 s |
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.1 s (torus fast path) |
-| Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 93.9 s browser, 19 s native |
+| Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 97.1 s browser, 19 s native |
 
-The conversion Wasm module is about 5.78 MB (uncompressed) and is built from
-`ogeom` and its dependencies. The optional WebGPU preview module is about
-0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
+The conversion Wasm module is about 9.31 MB (uncompressed, after linking the
+prism/revolution builders) and is built from `ogeom` and its dependencies.
+The optional WebGPU preview module is about 0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
 ### Large files and stage timings
 
@@ -278,6 +315,7 @@ Generate the fixtures with Python 3.14 and native OCP:
 .\web\runtime\native\Scripts\python.exe web/tests/make_broken.py
 .\web\runtime\native\Scripts\python.exe web/tests/make_user_scale.py
 .\web\runtime\native\Scripts\python.exe web/tests/make_primitives.py
+.\web\runtime\native\Scripts\python.exe web/tests/make_extrusion_revolution.py
 ```
 
 With the static server running:
@@ -288,6 +326,7 @@ npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust r
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-sphere.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-primitives.js
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-sweeps.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-fallback.js
 ```
 
@@ -303,6 +342,8 @@ The acceptance tests are:
   the engine uses the exact-sphere fast path.
 - `browser-primitives.js` — box, cylinder, cone and torus, axis-aligned and
   rotated; each must report its exact `fast_path` and produce a solid.
+- `browser-sweeps.js` — L-shaped extrusion and stepped revolution, axis-aligned
+  and rotated; each must report its exact `fast_path` and produce a solid.
 - `browser-gpu-fallback.js` — hides the GPU preview and still converts when
   `navigator.gpu` is unavailable.
 - `browser-repair.js` — open, duplicate, degenerate, shattered, fin,
@@ -334,6 +375,8 @@ Independent native checks:
 .\web\runtime\native\Scripts\python.exe web/tests/verify_primitives.py output/playwright/browser-cylinder-primitive.step cylinder
 .\web\runtime\native\Scripts\python.exe web/tests/verify_primitives.py output/playwright/browser-cone-primitive.step cone
 .\web\runtime\native\Scripts\python.exe web/tests/verify_primitives.py output/playwright/browser-torus-primitive.step torus
+.\web\runtime\native\Scripts\python.exe web/tests/verify_sweeps.py output/playwright/browser-extrusion-l.step extrusion
+.\web\runtime\native\Scripts\python.exe web/tests/verify_sweeps.py output/playwright/browser-revolution-stepped.step revolution
 .\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-torus-2560.step torus
 .\web\runtime\native\Scripts\python.exe web/tests/verify_valid_solid.py output/playwright/browser-tjunction.step output/playwright/browser-fin.step
 ```
@@ -398,10 +441,13 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
   parts and freeform scans still need a larger deadline or a future
   coarse-proxy/decimation step.
 
-The next implementation steps are: extrusion/revolution fast paths, a coarse
-proxy plus exact refit for multi-feature CAD, an explicit fast faceted mode,
-OBJ/PLY/3MF input, fidelity/judge parity, Smooth, and feature recognition.
-Mesh repair is in place for the common local defects.
+Extrusion and revolution fast paths are now in place for their verified
+classes. The next implementation steps are: the wavy mixed-slope revolution
+(the negative cone half-angle writer issue), faster `MeshRegions::find` and
+per-face build for multi-feature/freeform meshes, an explicit fast faceted
+mode, OBJ/PLY/3MF input, fidelity/judge parity, Smooth, and feature
+recognition. The coarse-proxy route was measured and rejected for now; see
+`PHASE2.md`. Mesh repair is in place for the common local defects.
 
 ## License
 
