@@ -86,13 +86,21 @@ function repairSummary(report) {
   const add = (count, singular, plural) => {
     if (count) parts.push(`${count} ${count === 1 ? singular : plural}`);
   };
+  add(repair.vertices_welded, "vertex welded", "vertices welded");
+  add(repair.windings_flipped, "triangle re-wound", "triangles re-wound");
   add(repair.holes_filled, "hole filled", "holes filled");
+  add(repair.large_holes_filled, "large opening filled flat", "large openings filled flat");
+  if (repair.border_stitched) parts.push("border cracks stitched");
+  add(repair.cracks_sealed, "crack sealed", "cracks sealed");
   add(repair.degenerate_removed, "degenerate triangle removed", "degenerate triangles removed");
   add(repair.duplicate_removed, "duplicate triangle removed", "duplicate triangles removed");
+  add(repair.flaps_removed, "dangling triangle removed", "dangling triangles removed");
   if (repair.self_intersections_resolved) {
     parts.push(`${repair.self_intersections_found} crossing(s) resolved`);
   }
   add(repair.holes_unfilled, "hole left open", "holes left open");
+  add(repair.open_edges, "open edge", "open edges");
+  add(repair.non_manifold_edges, "non-manifold edge", "non-manifold edges");
   return parts.length ? ` Repaired: ${parts.join(", ")}.` : "";
 }
 

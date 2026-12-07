@@ -57,7 +57,9 @@ hosted URL still shows the message, that host is serving an older commit.
 
 1. Reads binary or ASCII STL (`ogeom::io::stl`), including the STL encoding
    quantum so recognition does not over-fit single-precision coordinates.
-2. Rejects open/non-manifold meshes with a clear message.
+2. Runs the repair pipeline below when the mesh is open, has inconsistent
+   winding, or cannot be recognised; if repair cannot close it, reports the
+   remaining open and non-manifold edges instead of exporting a bad solid.
 3. Calls `ogeom::algo::solid_from_mesh`, which:
    - welds repeated STL vertices;
    - merges coplanar triangles into planar faces;
@@ -80,18 +82,27 @@ the kernel fits a B-spline patch or leaves planar facets.
 Before recognition, a shape that is open or cannot be recognised goes through
 the repair pipeline:
 
-1. Weld repeated/cracked vertices within the STL encoding tolerance.
-2. Remove zero-area and duplicate triangles.
-3. Split pinched vertices into manifold fans.
-4. Fill small open rims. A rim of up to eight edges is filled even when it
-   spans the part (a missing facet); a longer rim is filled only when it is
-   within 75% of the diagonal. At most 512 edges are attempted. Large missing
-   sides are left open and counted, not invented.
-5. On a closed mesh of up to 250,000 triangles, detect exact
+1. Remove zero-area triangles, true duplicates and zero-thickness pairs.
+2. Repair winding: turn triangles to agree with their neighbours and each
+   closed piece to face outward.
+3. Weld repeated/cracked vertices. A triangle soup (about three vertices per
+   triangle) gets a global weld at the smallest tested tolerance that closes
+   most edges; a normal mesh keeps its shared vertices.
+4. Split pinched vertices into manifold fans.
+5. Stitch border cracks and T-junctions, widening the reach in steps up to
+   0.2% of the diagonal, and reseal narrow loops. A T-junction where a vertex
+   sits on a neighbour's long edge is split at that vertex.
+6. Fill open rims. Small rims get a curved patch; a large opening gets a flat,
+   unrefined patch as a last resort (counted as `large_holes_filled`, because
+   that surface is an estimate). Rims that `ogeom` refuses because they touch
+   an edge another face owns are fanned shut from a rim vertex instead.
+7. On a closed mesh of up to 250,000 triangles, detect exact
    self-intersections and resolve them into an embedded union.
 
-The JSON report carries `repair.holes_filled`, `holes_unfilled`,
-`degenerate_removed`, `duplicate_removed`, `self_intersections_found` and
+The JSON report carries `repair.holes_filled`, `large_holes_filled`,
+`holes_unfilled`, `degenerate_removed`, `duplicate_removed`,
+`windings_flipped`, `vertices_welded`, `border_stitched`, `cracks_sealed`,
+`open_edges`, `non_manifold_edges`, `self_intersections_found` and
 `self_intersections_resolved`; the UI says `Repaired: …`.
 
 Verified repair cases:
@@ -101,6 +112,11 @@ Verified repair cases:
 | Block with one facet removed, 11 triangles | 1 hole filled | 6 planes, 40 × 30 × 20, 24,000 mm³ |
 | Block with a duplicate facet | 1 duplicate removed | 6 planes, 24,000 mm³ |
 | Block with a zero-area facet | degenerate dropped | 6 planes, 24,000 mm³ |
+| Block as a jittered triangle soup | global weld + border stitch | 6 planes, 40.000 × 30.001 × 20.002, 24,000.08 mm³ |
+| Block with one T-junction | 1 crack stitched | 6 planes, 24,000 mm³ |
+| Block with a dangling fin | 1 dangling triangle removed | 6 planes, 24,000 mm³ |
+| Flanged bushing with 60 T-junctions | 60 cracks stitched | valid solid, 3 planes + 3 cylinders + 1 extrusion, 6,308.44 mm³ |
+| Icosphere with 86 triangular holes | 86 holes filled | 1 sphere, 4.188790 mm³ |
 | Two overlapping 20 mm cubes | 18 crossings resolved | 12 planes, 30 × 30 × 30, 15,000 mm³ (union) |
 
 ## Measured results
@@ -120,7 +136,7 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.3 s |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 93.9 s browser, 19 s native |
 
-The generated Wasm module is about 5.58 MB (uncompressed) and is built from
+The generated Wasm module is about 5.62 MB (uncompressed) and is built from
 `ogeom` and its dependencies. The Rust engine does not use the 350+ MB
 Pyodide/OCP.wasm heap.
 
@@ -152,8 +168,9 @@ The acceptance tests are:
 - `browser-curved.js` — bushing and rotated/translated variant, planar sample.
 - `browser-any.js` — cone and torus must be analytic, not faceted.
 - `browser-dense.js` — 1,000,000-triangle block.
-- `browser-repair.js` — open, duplicate, degenerate and self-intersecting
-  blocks; the repaired STEPs are checked independently.
+- `browser-repair.js` — open, duplicate, degenerate, shattered, fin,
+  T-junction and self-intersecting blocks; the repaired STEPs are checked
+  independently.
 - `browser-user-scale.js` — a 2,560-triangle torus, the scale of the reported
   2,477-triangle file; it must be one analytic torus, not the old Python
   plane/cylinder refusal.
@@ -172,8 +189,12 @@ Independent native checks:
 .\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-any-cone.step cone
 .\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-any-torus.step torus
 .\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-open.step open
+.\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-shattered.step shattered
+.\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-fin.step fin
+.\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-tjunction.step tjunction
 .\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-selfint.step selfint
 .\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-torus-2560.step torus
+.\web\runtime\native\Scripts\python.exe web/tests/verify_valid_solid.py output/playwright/browser-tjunction.step output/playwright/browser-fin.step
 ```
 
 Rust tests:

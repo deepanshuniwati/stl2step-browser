@@ -26,6 +26,15 @@ async (page) => {
     if (name === "selfint" && !/crossing\(s\) resolved/.test(text)) {
       throw new Error("The crossings were not reported: " + text);
     }
+    if (name === "shattered" && !/vertices welded|cracks stitched/.test(text)) {
+      throw new Error("The cracked block was not reported as welded: " + text);
+    }
+    if (name === "fin" && !/dangling triangle removed/.test(text)) {
+      throw new Error("The fin was not reported as removed: " + text);
+    }
+    if (name === "tjunction" && !/cracks stitched|crack sealed/.test(text)) {
+      throw new Error("The T-junction was not reported as stitched: " + text);
+    }
     const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
     const saved = "browser-" + name + ".step";
     await file.saveAs("output/playwright/" + saved);
@@ -35,6 +44,9 @@ async (page) => {
   await convertOne("open", /six planar faces/);
   await convertOne("duplicate", /six planar faces/);
   await convertOne("degenerate", /six planar faces/);
+  await convertOne("shattered", /six planar faces/);
+  await convertOne("fin", /six planar faces/);
+  await convertOne("tjunction", /six planar faces/);
   await convertOne("selfint", /12 CAD faces \(12 planes\)/);
   return results;
 }

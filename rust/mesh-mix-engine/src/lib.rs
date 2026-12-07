@@ -55,7 +55,12 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
     options.quantum = Some(stl_mesh.quantum);
     let original_diagonal = diagonal(&mesh);
     let original_triangles = mesh.triangles.len();
+    // The encoding quantum says how far a writer could have moved a vertex,
+    // but a coarse ASCII file printed in whole millimetres must not make the
+    // weld swallow real sub-millimetre features. Cap it at a small share of
+    // the part, and keep a floor so a tiny model still welds its duplicates.
     let weld = (stl_mesh.quantum * 2.0)
+        .min(original_diagonal * 1e-4)
         .max(original_diagonal * 1e-6)
         .max(1e-9);
     let mut repair_report: Option<repair::RepairReport> = None;
@@ -71,8 +76,12 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
                     "the mesh is open and the repair could not close it".to_string()
                 });
                 return Err(format!(
-                    "{first_error}. Repair kept {} hole(s) open and found {} self-intersection(s).",
-                    report.holes_unfilled, report.self_intersections_found
+                    "{first_error}. Repair left {} open edge(s) and {} non-manifold edge(s); \
+                     {} hole(s) could not be filled and {} self-intersection(s) were found.",
+                    report.open_edges,
+                    report.non_manifold_edges,
+                    report.holes_unfilled,
+                    report.self_intersections_found
                 ));
             }
             mesh = repaired;
