@@ -1,3 +1,5 @@
+import {setupGpuPreview} from "./gpu-preview.js?v=10";
+
 const picker = document.querySelector("#stl");
 const convertButton = document.querySelector("#convert");
 const sampleButton = document.querySelector("#sample");
@@ -14,6 +16,12 @@ let rustEngine;
 let runToken = 0;
 let outputURL;
 let outputName;
+let gpuPreviewPromise;
+
+function ensureGpuPreview() {
+  gpuPreviewPromise ??= setupGpuPreview();
+  return gpuPreviewPromise;
+}
 
 const browserDetails = details.textContent;
 const desktopAvailable = fetch("../api/engine", {cache: "no-store"})
@@ -139,7 +147,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=7");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=10");
   rustEngine ??= takeIdleEngine();
   try {
     const timeout = rustTimeout(bytes);
@@ -240,6 +248,15 @@ async function run(getFile) {
     }
     const bytes = await file.arrayBuffer();
     if (token !== runToken) return;
+    const preview = await ensureGpuPreview();
+    if (preview && token === runToken) {
+      try {
+        await preview.load(bytes, file.name);
+      } catch (error) {
+        console.warn("GPU preview failed; conversion continues.", error);
+      }
+    }
+    if (token !== runToken) return;
     setStatus("Converting with the Rust/WASM engine…");
     const data = await convertRust(bytes, token);
     if (token !== runToken) return;
@@ -280,3 +297,6 @@ window.meshMixTest = {
   cancel: cancelCurrent,
   runRust: (bytes, options = {}) => convertRust(bytes, 0),
 };
+
+// Start the preview early so the page can say whether WebGPU is available.
+ensureGpuPreview();

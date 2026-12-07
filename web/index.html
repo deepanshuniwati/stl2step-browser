@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
   <title>Mesh Mix-S2C</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=10"></script>
 </head>
 <body>
   <main>
@@ -33,7 +33,21 @@
         <a id="download" hidden>Download STEP</a>
       </div>
     </section>
-    <p id="details" class="details">Rust/WASM engine · closed manifold STL up to 1 million triangles (50 MB) · analytic planes, cylinders, cones, spheres, tori, sweeps and fitted freeform patches · Coordinates in millimeters · Files stay on this device</p>
+    <section id="preview-panel" class="preview-panel" aria-label="GPU mesh preview">
+      <div class="preview-head">
+        <div>
+          <h2>Mesh preview</h2>
+          <p class="preview-note">Drag to orbit, scroll to zoom. WebGPU renders the preview; conversion still uses Rust/WASM.</p>
+        </div>
+        <button id="preview-reset" type="button">Reset view</button>
+      </div>
+      <div class="preview-stage">
+        <canvas id="preview" width="720" height="420" aria-label="WebGPU STL preview"></canvas>
+        <p id="gpu-status" class="gpu-status" role="note">GPU: select a mesh to preview.</p>
+      </div>
+      <p id="gpu-stats" class="gpu-stats"></p>
+    </section>
+    <p id="details" class="details">Rust/WASM engine · closed manifold STL up to 1 million triangles (50 MB) · analytic planes, cylinders, cones, spheres, tori, sweeps and fitted freeform patches · WebGPU preview and preflight when available · Coordinates in millimeters · Files stay on this device</p>
     <footer>
       <a href="https://github.com/deepanshuniwati/mesh-mix-s2c-web/tree/web/wasm-mvp">Source</a>
       <a href="../LICENSE">AGPL-3.0</a>

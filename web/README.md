@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=7` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=10` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -76,6 +76,26 @@ hosted URL still shows the message, that host is serving an older commit.
 Supported browser input: one STL shell up to 1,000,000 triangles / 50 MB.
 Exact analytic surfaces are produced where the mesh supports them; otherwise
 the kernel fits a B-spline patch or leaves planar facets.
+
+### WebGPU preview and preflight
+
+`rust/mesh-mix-gpu` is a separate `wgpu` 30 crate, so the conversion worker
+does not carry a graphics stack. It provides:
+
+- a WGSL flat-shaded STL preview on a canvas, with drag orbit, wheel zoom and
+  a reset button;
+- a WGSL compute preflight over every triangle, returning triangle count,
+  degenerate count, mesh surface area and signed mesh volume.
+
+The add-on is about 0.42 MB of Wasm. On the 1,000,000-triangle block the GPU
+preview plus preflight added about one second to the 4.4 s conversion. The
+preflight measures the raw STL mesh, not the reconstructed B-rep; the two
+volumes differ slightly because the B-rep is exact while the mesh is faceted.
+
+If `navigator.gpu` is missing, the canvas is hidden and the page says so; the
+Rust/WASM conversion still runs. The page grants `'wasm-unsafe-eval'` in its
+Content-Security-Policy so the main-thread preview module can be instantiated.
+WebGPU requires a secure context, which `127.0.0.1` and `localhost` satisfy.
 
 ### Mesh repair
 
@@ -139,9 +159,9 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.3 s |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 93.9 s browser, 19 s native |
 
-The generated Wasm module is about 5.62 MB (uncompressed) and is built from
-`ogeom` and its dependencies. The Rust engine does not use the 350+ MB
-Pyodide/OCP.wasm heap.
+The conversion Wasm module is about 5.62 MB (uncompressed) and is built from
+`ogeom` and its dependencies. The optional WebGPU preview module is about
+0.42 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
 ### Large files and stage timings
 
@@ -194,6 +214,8 @@ With the static server running:
 ```powershell
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust open http://127.0.0.1:8765/web/ --browser=chrome
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-rust-all.js
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu.js
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-fallback.js
 ```
 
 The acceptance tests are:
@@ -202,6 +224,10 @@ The acceptance tests are:
 - `browser-curved.js` — bushing and rotated/translated variant, planar sample.
 - `browser-any.js` — cone and torus must be analytic, not faceted.
 - `browser-dense.js` — 1,000,000-triangle block.
+- `browser-gpu.js` — WebGPU preview and compute preflight on the sample and
+  flanged bushing; verifies the mesh volume and interaction.
+- `browser-gpu-fallback.js` — hides the GPU preview and still converts when
+  `navigator.gpu` is unavailable.
 - `browser-repair.js` — open, duplicate, degenerate, shattered, fin,
   T-junction and self-intersecting blocks; the repaired STEPs are checked
   independently.

@@ -5,7 +5,7 @@
   background: #edf4f1;
 }
 body { margin: 0; }
-main { max-width: 40rem; margin: clamp(2rem, 10vh, 6rem) auto; padding: 0 1.25rem; }
+main { max-width: 52rem; margin: clamp(2rem, 10vh, 6rem) auto; padding: 0 1.25rem; }
 h1 { font-size: clamp(2.2rem, 8vw, 3.5rem); letter-spacing: -.055em; line-height: 1.1; margin: 0; }
 .intro { font-size: 1.125rem; max-width: 37ch; }
 section {
@@ -38,5 +38,19 @@ button:disabled { opacity: .5; cursor: default; }
 #status { margin-bottom: 0; }
 #status.error { color: #8b211b; }
 #download:not([hidden]) { display: inline-block; margin-top: 1rem; }
+.preview-panel { background: #102622; color: #e8f4ef; border-color: #21463e; }
+.preview-head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+.preview-head h2 { font-size: 1.25rem; margin: 0; }
+.preview-note { margin: .25rem 0 0; color: #a9c7bc; font-size: .875rem; }
+#preview-reset { background: transparent; color: #d7eee5; border-color: #4b7569; }
+.preview-stage { position: relative; margin-top: 1rem; }
+#preview { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: .6rem; background: #07120f; touch-action: none; cursor: grab; }
+#preview:active { cursor: grabbing; }
+.gpu-status, .gpu-stats { color: #a9c7bc; font-size: .85rem; margin: .65rem 0 0; }
+.gpu-status.error { color: #ffb4a8; }
+.gpu-stats:empty { display: none; }
+.preview-panel.unavailable #preview { display: none; }
+.preview-panel.unavailable .preview-stage { min-height: 9rem; display: grid; place-items: center; border: 1px dashed #4b7569; border-radius: .6rem; }
+.preview-panel.unavailable .gpu-status { margin: 0; text-align: center; }
 .details, footer { color: #38554e; font-size: .875rem; }
 footer a { color: inherit; text-underline-offset: .18em; }

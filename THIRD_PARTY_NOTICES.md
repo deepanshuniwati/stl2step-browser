@@ -42,7 +42,13 @@ uses the Python/OCP engine listed above.
 | [ogeom](https://github.com/gilbertorconde/ogeom-rs) 0.23.5 and its `ogeom-*` crates | Pure-Rust B-rep kernel, mesh-to-solid recognition, STEP/STL/3MF/OBJ/PLY I/O | LGPL-2.1-only (a derivative work of Open CASCADE Technology) |
 | [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) 0.2.130 | Rust-to-Wasm JavaScript bindings | MIT OR Apache-2.0 |
 | [js-sys](https://github.com/rustwasm/wasm-bindgen/tree/main/crates/js-sys) 0.3 | Progress callback into JavaScript | MIT OR Apache-2.0 |
+| [wasm-bindgen-futures](https://github.com/rustwasm/wasm-bindgen/tree/main/crates/wasm-bindgen-futures) 0.4 | Async WebGPU setup and buffer mapping | MIT OR Apache-2.0 |
+| [web-sys](https://github.com/rustwasm/wasm-bindgen/tree/main/crates/web-sys) 0.3 | Canvas and browser WebGPU objects | MIT OR Apache-2.0 |
 | [web-time](https://github.com/daxpedda/web-time) 1.1 | Native and Wasm stage timings | MIT OR Apache-2.0 |
+| [wgpu](https://wgpu.rs/) 30.0.2 | WebGPU renderer and compute preflight | MIT OR Apache-2.0 |
+| [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) 30 (via wgpu) | WGSL validation and translation | MIT OR Apache-2.0 |
+| [glam](https://github.com/bitshifter/glam-rs) 0.30 | Preview camera matrices | MIT OR Apache-2.0 |
+| [bytemuck](https://github.com/Lokathor/bytemuck) 1.25 | GPU buffer packing | Zlib OR Apache-2.0 OR MIT |
 | [serde](https://serde.rs/) 1.0 | Repair and conversion report serialization | MIT OR Apache-2.0 |
 | [serde_json](https://github.com/serde-rs/json) 1.0 | Conversion report JSON | MIT OR Apache-2.0 |
 | [nalgebra](https://nalgebra.org/) 0.35 | Linear algebra used by ogeom | Apache-2.0 |

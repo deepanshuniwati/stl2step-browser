@@ -1,0 +1,37 @@
+# mesh-mix-gpu
+
+WebGPU preview and mesh preflight for Mesh Mix-S2C.
+
+This crate is separate from `mesh-mix-engine` on purpose:
+
+- the conversion worker does not link `wgpu`;
+- a browser without WebGPU still converts STL files;
+- the page can load the preview only when it has a canvas.
+
+## What it does
+
+- Parses binary or ASCII STL into GPU vertex data.
+- Renders a flat-shaded preview with a camera uniform and depth buffer.
+- Runs a WGSL compute pass over every triangle to total mesh area, signed
+  volume and degenerate triangles.
+- Falls back cleanly: `create_preview` returns a rejected promise if WebGPU is
+  unavailable, and the page hides the canvas.
+
+The GPU preflight reports the **STL mesh** volume, not the reconstructed B-rep
+volume. The two differ slightly because the B-rep is exact and the mesh is
+faceted.
+
+## Build
+
+From the repository root:
+
+```powershell
+.\web\runtime\native\Scripts\python.exe web/build_rust.py
+```
+
+This emits:
+
+- `web/rust-engine/` — the conversion module;
+- `web/gpu-engine/` — this crate.
+
+Both are ignored build outputs.

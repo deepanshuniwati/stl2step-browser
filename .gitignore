@@ -36,3 +36,4 @@ engine/mmm/_build.py
 # Rust/WASM build output (rebuild with: python web/build_rust.py)
 /rust/*/target/
 /web/rust-engine/
+/web/gpu-engine/
