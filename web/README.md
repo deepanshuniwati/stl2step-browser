@@ -40,6 +40,19 @@ server only serves application and Wasm files with GET requests.
 
 Try the sample block or select any closed manifold STL.
 
+### If the old Python message appears
+
+This message came from the removed Python browser path:
+
+> This browser milestone reconstructs solids of revolution made of planes and
+> cylinders…
+
+It is no longer in the source. If it appears, the tab is still running an old
+cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
+old converter tabs, and check that the details line says **Rust/WASM engine**.
+The module URLs carry `?v=5` so a reload picks up the new engine and Wasm. If a
+hosted URL still shows the message, that host is serving an older commit.
+
 ## What the Rust engine does
 
 1. Reads binary or ASCII STL (`ogeom::io::stl`), including the STL encoding
@@ -104,6 +117,7 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 22,050 triangles | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928076 mm³ (exact torus) | 0.84 s |
 | Sphere, 5,618 triangles | 1 solid, 1 sphere | valid; 20 × 20 × 20; 4,188.790283 mm³ | 0.86 s |
 | 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 4.94 s |
+| Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.3 s |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 93.9 s browser, 19 s native |
 
 The generated Wasm module is about 5.58 MB (uncompressed) and is built from
@@ -122,6 +136,7 @@ Generate the fixtures with Python 3.14 and native OCP:
 .\web\runtime\native\Scripts\python.exe web/tests/curved_shapes.py make sphere output/playwright/sphere.stl
 .\web\runtime\native\Scripts\python.exe web/tests/make_dense_block.py output/playwright/dense-block.stl
 .\web\runtime\native\Scripts\python.exe web/tests/make_broken.py
+.\web\runtime\native\Scripts\python.exe web/tests/make_user_scale.py
 ```
 
 With the static server running:
@@ -139,6 +154,9 @@ The acceptance tests are:
 - `browser-dense.js` — 1,000,000-triangle block.
 - `browser-repair.js` — open, duplicate, degenerate and self-intersecting
   blocks; the repaired STEPs are checked independently.
+- `browser-user-scale.js` — a 2,560-triangle torus, the scale of the reported
+  2,477-triangle file; it must be one analytic torus, not the old Python
+  plane/cylinder refusal.
 - `browser-rust-recovery.js` — 1 ms deadline, cancellation, and a normal job
   afterwards in the same tab.
 - `browser-rust-all.js` — engine-only run over block/bushing/variant/cone/
@@ -155,6 +173,7 @@ Independent native checks:
 .\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-any-torus.step torus
 .\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-open.step open
 .\web\runtime\native\Scripts\python.exe web/tests/verify_repair.py output/playwright/browser-selfint.step selfint
+.\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-torus-2560.step torus
 ```
 
 Rust tests:
