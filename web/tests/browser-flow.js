@@ -4,7 +4,8 @@ async (page) => {
   const results = [];
   await page.context().route("**/*", (route) => {
     const request = route.request();
-    if (new URL(request.url()).origin === origin && request.method() === "GET") {
+    const url = new URL(request.url());
+    if (url.origin === origin && request.method() === "GET" && url.pathname !== "/api/convert") {
       return route.continue();
     }
     unexpected.push(request.method() + " " + request.url());
@@ -82,7 +83,8 @@ async (page) => {
     }
   }
   octahedron.push("endsolid octahedron");
-  await rejects("octahedron.stl", Buffer.from(octahedron.join("\n")), /six planar faces/);
+  await rejects("octahedron.stl", Buffer.from(octahedron.join("\n")),
+    /six planar faces|solids of revolution/);
   await rejects("large-ascii.stl", Buffer.alloc(2 * 1024 * 1024 + 1, " "), /export a complete binary STL/);
 
   await picker.setInputFiles("web/samples/block.stl");

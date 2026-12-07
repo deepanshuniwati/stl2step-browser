@@ -78,7 +78,8 @@ self.onmessage = async ({data}) => {
     runtime ??= startRuntime();
     const python = await runtime;
     if (data.type === "smoke") {
-      const source = await (await readAsset("./smoke.py")).text();
+      if (data.script) await python.loadPackage(["numpy", "scipy"]);
+      const source = await (await readAsset("./" + (data.script || "smoke.py"))).text();
       const message = python.runPython(source);
       postMessage({type: "status", message});
       return;

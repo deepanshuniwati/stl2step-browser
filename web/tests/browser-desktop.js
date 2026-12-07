@@ -1,5 +1,7 @@
 async (page) => {
-  const origin = "http://127.0.0.1:8765";
+  // Use whichever loopback port the session was opened on, so the same test
+  // runs against web/serve.py on 8765 or on a port beside the static server.
+  const origin = new URL(page.url()).origin;
   const external = [];
   await page.context().route("**/*", (route) => {
     if (new URL(route.request().url()).origin === origin) return route.continue();
@@ -31,7 +33,7 @@ async (page) => {
   }
   const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
   if (file.suggestedFilename() !== "flanged-bushing.step") throw new Error(file.suggestedFilename());
-  await file.saveAs("output/playwright/flanged-bushing.step");
+  await file.saveAs("output/playwright/desktop-flanged-bushing.step");
   const success = await status.innerText();
 
   await picker.setInputFiles({name: "invalid.stl", mimeType: "application/octet-stream", buffer: Buffer.from("broken")});
