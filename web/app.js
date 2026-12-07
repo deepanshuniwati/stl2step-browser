@@ -116,14 +116,43 @@ function showRustResult(data) {
   window.meshMixLastResult = {mode: "rust", report, step: data.step};
 }
 
+function estimatedTriangles(bytes) {
+  const buffer = bytes instanceof ArrayBuffer ? bytes : bytes.buffer;
+  const offset = bytes.byteOffset || 0;
+  const length = bytes.byteLength;
+  if (length >= 84) {
+    const count = new DataView(buffer, offset, length).getUint32(80, true);
+    if (count > 0 && count <= 2_000_000 && 84 + count * 50 <= length) return count;
+  }
+  // ASCII STL is usually several hundred bytes per facet; this is only a
+  // deadline estimate, not a parser.
+  return Math.max(1, Math.floor(length / 180));
+}
+
+function rustTimeout(bytes) {
+  if (window.meshMixRustConfig?.timeoutMs) return window.meshMixRustConfig.timeoutMs;
+  // Recognition on a large freeform mesh is the slow stage in Wasm. Give it
+  // 2 minutes plus 0.9 s per 1,000 estimated triangles, capped at 20 min.
+  const extra = estimatedTriangles(bytes) * 0.9;
+  return Math.min(1_200_000, 120_000 + extra);
+}
+
 async function convertRust(bytes, token) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=6");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=7");
   rustEngine ??= takeIdleEngine();
   try {
+    const timeout = rustTimeout(bytes);
+    if (estimatedTriangles(bytes) > 50_000) {
+      setStatus(`Converting a large STL (up to ${Math.round(timeout / 60_000)} min)…`);
+    }
     const data = await rustEngine.convert(
       new Uint8Array(bytes),
-      window.meshMixRustConfig?.timeoutMs || 120_000,
+      timeout,
+      (stage) => {
+        if (token !== runToken) return;
+        setStatus(`${stage.charAt(0).toUpperCase()}${stage.slice(1)}…`);
+      },
     );
     const engine = rustEngine;
     rustEngine = undefined;

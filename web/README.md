@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=6` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=7` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -103,7 +103,10 @@ The JSON report carries `repair.holes_filled`, `large_holes_filled`,
 `holes_unfilled`, `degenerate_removed`, `duplicate_removed`,
 `windings_flipped`, `vertices_welded`, `border_stitched`, `cracks_sealed`,
 `open_edges`, `non_manifold_edges`, `self_intersections_found` and
-`self_intersections_resolved`; the UI says `Repaired: …`.
+`self_intersections_resolved`; the UI says `Repaired: …`. It also reports
+per-stage `timings` and the worker sends progress (`reading STL`,
+`recognising surfaces`, `repairing mesh`, `measuring volume`, `writing STEP`,
+`checking STEP`) to the status line.
 
 Verified repair cases:
 
@@ -139,6 +142,37 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 The generated Wasm module is about 5.62 MB (uncompressed) and is built from
 `ogeom` and its dependencies. The Rust engine does not use the 350+ MB
 Pyodide/OCP.wasm heap.
+
+### Large files and stage timings
+
+The browser deadline scales with the estimated triangle count: 2 minutes plus
+0.9 s per 1,000 triangles, capped at 20 minutes. The status line names the
+current stage, and the JSON `timings` say where the time went. That is enough
+to distinguish a slow STL read from slow recognition; a timeout also reports
+the last stage reached.
+
+Measured on the freeform wavy wall:
+
+| Size | Read | Recognition | Volume | Write | Read-back | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| 50,820 triangles, native | 0.03 s | 19.5 s | 0.39 s | 0.002 s | 0.05 s | 20.0 s |
+| 152,460 triangles, browser | 0.13 s | 160.1 s | 3.5 s | 0.01 s | 0.21 s | 164.6 s |
+| 1,000,000-triangle block, native | 0.55 s | 2.62 s | 0.001 s | 0.0002 s | 0.001 s | 3.18 s |
+
+Recognition (`ogeom::algo::solid_from_mesh`) is the dominant cost on freeform
+meshes: 97% of the 50k wavy wall and 97% of the 152k browser run. STL loading,
+STEP writing and read-back are together under 1%.
+
+**WebGPU is not a drop-in fix for that stage.** `solid_from_mesh` is a
+sequential B-rep/topology pipeline: region segmentation, surface fitting, face
+and edge construction, and tolerance checking. It cannot be moved to a compute
+shader without rewriting the kernel. The GPU-friendly parts here (per-vertex
+welding, normals, candidate pairs) are a few percent of the time, and uploading
+and reading back a 50 MB mesh would add its own cost. A usable WebGPU path
+would need a separate algorithm, a CPU fallback for browsers without WebGPU,
+and a much larger validation suite. The next speed work should target freeform
+recognition itself, or offer an explicitly labelled fast faceted mode, rather
+than putting the existing kernel on the GPU.
 
 ## Reproduce verification
 

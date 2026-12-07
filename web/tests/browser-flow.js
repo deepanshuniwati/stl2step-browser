@@ -68,11 +68,11 @@ async (page) => {
     results.push(name + " → " + await status.innerText());
   }
 
-  await rejects("truncated.stl", binary.subarray(0, -1), /STL|triangle|Malformed/i);
+  await rejects("truncated.stl", binary.subarray(0, -1), /construction failed|not STL/i);
   await rejects("malformed.stl", Buffer.from(ascii.replace("vertex 0 0 0", "vertex bad 0 0")),
-    /STL|triangle|number|Malformed/i);
+    /construction failed|needs three/i);
   await rejects("block.obj", Buffer.from("v 0 0 0"), /Choose an STL file/);
-  await rejects("large-ascii.stl", Buffer.alloc(2 * 1024 * 1024 + 1, " "), /STL|triangle|Malformed|empty/i);
+  await rejects("large-ascii.stl", Buffer.alloc(2 * 1024 * 1024 + 1, " "), /construction failed|no facets/i);
 
   await picker.setInputFiles("web/samples/block.stl");
   await convert.click();

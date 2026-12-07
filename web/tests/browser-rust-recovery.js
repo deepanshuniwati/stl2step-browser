@@ -30,7 +30,8 @@ async (page) => {
   // Cancel a real 1M-triangle job, then convert normally.
   await picker.setInputFiles("output/playwright/dense-block.stl");
   await convert.click();
-  await status.filter({hasText: /Converting with the Rust/}).waitFor({timeout: 60_000});
+  await status.filter({hasText: /Converting|Reading STL|Recognising surfaces|Repairing mesh|large STL/})
+    .waitFor({timeout: 60_000});
   await page.waitForTimeout(100);
   await cancel.click();
   await status.filter({hasText: /Cancelled/}).waitFor({timeout: 30_000});

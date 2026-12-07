@@ -27,18 +27,22 @@ export class RustEngine {
     this.worker = null;
     this.pending = null;
     this.attempt = 0;
+    this.lastStage = "";
+    this.onProgress = null;
   }
 
   ensure() {
     if (!this.worker) {
-      this.worker = new Worker(new URL("./rust-worker.js?v=6", import.meta.url), {type: "module"});
+      this.worker = new Worker(new URL("./rust-worker.js?v=7", import.meta.url), {type: "module"});
     }
     return this.worker;
   }
 
-  convert(bytes, timeoutMs = this.timeoutMs) {
+  convert(bytes, timeoutMs = this.timeoutMs, onProgress = null) {
     const worker = this.ensure();
     const attempt = ++this.attempt;
+    this.lastStage = "";
+    this.onProgress = onProgress;
     return new Promise((resolve, reject) => {
       let timer = null;
       let settled = false;
@@ -47,13 +51,15 @@ export class RustEngine {
         settled = true;
         if (timer) clearTimeout(timer);
         this.pending = null;
+        this.onProgress = null;
         fn(value);
       };
       const arm = (ms) => {
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
+          const stage = this.lastStage ? ` (last stage: ${this.lastStage})` : "";
           this.terminate();
-          finish(reject, new RustEngineError(`The Rust engine did not finish within ${ms} ms.`));
+          finish(reject, new RustEngineError(`The Rust engine did not finish within ${ms} ms${stage}.`));
         }, ms);
       };
       this.pending = {
@@ -65,6 +71,11 @@ export class RustEngine {
       arm(timeoutMs);
       worker.onmessage = ({data}) => {
         if (data.attemptId !== undefined && data.attemptId !== attempt) return;
+        if (data.type === "progress") {
+          this.lastStage = data.stage || "";
+          if (this.onProgress) this.onProgress(this.lastStage);
+          return;
+        }
         worker.onmessage = null;
         worker.onerror = null;
         if (data.type === "error") {

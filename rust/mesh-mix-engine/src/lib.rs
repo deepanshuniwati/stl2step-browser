@@ -15,6 +15,24 @@ use ogeom::io::stl;
 use ogeom::mesh::Deflection;
 use ogeom::topo::{ShapeType, Triangulation, explore_unique};
 use wasm_bindgen::prelude::*;
+use web_time::Instant;
+
+#[derive(Default)]
+struct Timings {
+    read_ms: f64,
+    recognize_ms: f64,
+    repair_ms: f64,
+    volume_ms: f64,
+    faces_ms: f64,
+    write_ms: f64,
+    readback_ms: f64,
+    bounds_ms: f64,
+    total_ms: f64,
+}
+
+fn elapsed_ms(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
 
 fn build_document(
     mesh: &Triangulation,
@@ -44,8 +62,23 @@ fn diagonal(mesh: &Triangulation) -> f64 {
 /// Returns the STEP bytes and a small JSON report. The caller must treat the
 /// report as untrusted text; it is generated here, not read from the file.
 pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
+    convert_stl_bytes_with_progress(bytes, &mut |_| {})
+}
+
+/// Convert STL bytes, reporting each long stage to the caller. The callback
+/// is used by the browser worker to keep the page informed; native callers
+/// pass a no-op.
+pub fn convert_stl_bytes_with_progress(
+    bytes: &[u8],
+    progress: &mut dyn FnMut(&str),
+) -> Result<(Vec<u8>, String), String> {
+    let total_start = Instant::now();
+    let mut timings = Timings::default();
     let tol = Tolerances::millimetres();
+    progress("reading STL");
+    let stage = Instant::now();
     let stl_mesh = stl::read_with_quantum(bytes, tol).map_err(|error| error.to_string())?;
+    timings.read_ms = elapsed_ms(stage);
     let mut mesh = stl_mesh.mesh;
     if mesh.triangles.is_empty() {
         return Err("The STL has no triangles.".into());
@@ -67,10 +100,17 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
 
     // Fast path first. Only a shape that is open or cannot be recognised is
     // handed to the repair pipeline.
-    let (mut document, out) = match build_document(&mesh, &options, tol) {
+    progress("recognising surfaces");
+    let stage = Instant::now();
+    let first = build_document(&mesh, &options, tol);
+    timings.recognize_ms = elapsed_ms(stage);
+    let (mut document, out) = match first {
         Ok(pair) if pair.1.closed => pair,
         first => {
+            progress("repairing mesh");
+            let stage = Instant::now();
             let (repaired, report) = repair::repair(&mesh, weld, original_diagonal, tol);
+            timings.repair_ms = elapsed_ms(stage);
             if !report.closed {
                 let first_error = first.err().unwrap_or_else(|| {
                     "the mesh is open and the repair could not close it".to_string()
@@ -86,9 +126,12 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
             }
             mesh = repaired;
             repair_report = Some(report);
+            progress("recognising surfaces");
+            let stage = Instant::now();
             let pair = build_document(&mesh, &options, tol).map_err(|error| {
                 format!("{error}. Repair closed the mesh but recognition failed.")
             })?;
+            timings.recognize_ms += elapsed_ms(stage);
             if !pair.1.closed {
                 return Err(
                     "The repair closed the mesh, but the recognised solid is still open.".into(),
@@ -99,9 +142,12 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
     };
     let out = out;
 
+    progress("measuring volume");
+    let stage = Instant::now();
     let volume = volume_properties(document.model(), &out.shape, Deflection::default(), tol)
         .map(|properties| properties.mass)
         .unwrap_or(f64::NAN);
+    timings.volume_ms = elapsed_ms(stage);
 
     let mut spans = {
         let mut lo = [f64::INFINITY; 3];
@@ -121,6 +167,7 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
     let mut spheres = 0usize;
     let mut tori = 0usize;
     let mut freeform = 0usize;
+    let stage = Instant::now();
     if let Ok(faces) = explore_unique(document.model(), &out.shape, ShapeType::Face) {
         for face in faces {
             let Some(data) = document
@@ -141,15 +188,22 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
             }
         }
     }
+    timings.faces_ms = elapsed_ms(stage);
 
+    progress("writing STEP");
+    let stage = Instant::now();
     document.add_part("Mesh Mix-S2C", out.shape.clone());
     let text = ogeom::io::write_step(&document, tol)
         .map_err(|error| format!("STEP export failed: {error}"))?;
+    timings.write_ms = elapsed_ms(stage);
 
     // Read the bytes back with the same kernel. This is intentionally not a
     // trust in the writer: the file must produce at least one solid again.
+    progress("checking STEP");
+    let stage = Instant::now();
     let read = ogeom::io::read_step(&text, tol)
         .map_err(|error| format!("STEP read-back failed: {error}"))?;
+    timings.readback_ms = elapsed_ms(stage);
     if read.solids.is_empty() {
         return Err("The STEP read-back found no solid.".into());
     }
@@ -157,6 +211,7 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
     // Bounds of the final trimmed shape: tessellate it and take the vertex
     // extents. `shape_bounds` can report an untrimmed B-spline carrier, which
     // is wrong for a fitted freeform face.
+    let stage = Instant::now();
     if let Some(solid) = read.solids.first()
         && let Ok(tessellated) =
             ogeom::mesh::triangulate(read.document.model(), solid, Deflection::default(), tol)
@@ -173,6 +228,8 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
             spans = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
         }
     }
+    timings.bounds_ms = elapsed_ms(stage);
+    timings.total_ms = elapsed_ms(total_start);
 
     let report = serde_json::json!({
         "triangles": original_triangles,
@@ -201,6 +258,17 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
         "fallbacks": out.report.fallbacks.len(),
         "step_solids": read.solids.len(),
         "step_faces": read.faces.len(),
+        "timings": {
+            "read_ms": timings.read_ms,
+            "recognize_ms": timings.recognize_ms,
+            "repair_ms": timings.repair_ms,
+            "volume_ms": timings.volume_ms,
+            "faces_ms": timings.faces_ms,
+            "write_ms": timings.write_ms,
+            "readback_ms": timings.readback_ms,
+            "bounds_ms": timings.bounds_ms,
+            "total_ms": timings.total_ms,
+        },
     })
     .to_string();
 
@@ -231,6 +299,20 @@ impl Conversion {
 #[wasm_bindgen]
 pub fn convert(bytes: &[u8]) -> Result<Conversion, JsValue> {
     convert_stl_bytes(bytes)
+        .map(|(step, report)| Conversion { step, report })
+        .map_err(|error| JsValue::from_str(&error))
+}
+
+/// As [`convert`], calling `progress` with a short stage name as work starts.
+#[wasm_bindgen]
+pub fn convert_with_progress(
+    bytes: &[u8],
+    progress: js_sys::Function,
+) -> Result<Conversion, JsValue> {
+    let mut report = |stage: &str| {
+        let _ = progress.call1(&JsValue::NULL, &JsValue::from_str(stage));
+    };
+    convert_stl_bytes_with_progress(bytes, &mut report)
         .map(|(step, report)| Conversion { step, report })
         .map_err(|error| JsValue::from_str(&error))
 }
