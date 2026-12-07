@@ -136,8 +136,31 @@ The checks are deliberately strict:
 - sphere: closed, outward-wound, all vertices on one radius.
 
 Extrusion/revolution fast paths (the wavy-profile class) are not included yet.
-The current 1,000,000-triangle block still takes the general path; the added
-primitive checks cost about 0.4–0.6 s there.
+A 400,000-triangle cylinder takes the exact cylinder path in **0.62 s native**
+instead of general recognition. The current 1,000,000-triangle block still
+takes the general path; the added primitive checks cost about 0.4–0.6 s there
+thanks to the bounding-box fill gate.
+
+### Phase 0 profiling
+
+The native harness and full tables are in
+[`rust/mesh-mix-engine/PROFILE.md`](../rust/mesh-mix-engine/PROFILE.md). It
+splits `MeshRegions::find` from `MeshRegions::build` and compares the
+`sweeps`, `patches` and `recognize` options.
+
+Key results, one worker (the browser case):
+
+| Fixture | `find` | `build` | What it means |
+|---|---:|---:|---|
+| 327,680-triangle sphere | 167.4 s | 2.1 s | 98.7% is finding one huge smooth region; `find` grows about `n^1.5` |
+| 50,820-triangle wavy | 13.7 s | 14.3 s | half region finding, half face building |
+| 4,096-triangle torus | 25.6 ms | 33.8 ms | small primitives are already at the noise floor |
+
+Turning recognition off is not a workaround: wavy drops from 27.8 s to 0.88 s
+but produces 12,392 planar faces instead of four analytic faces, and on the
+torus it is slower than keeping recognition. The primitive fast paths avoid
+the expensive region finding entirely for their shapes; the next targets are
+dense single-region meshes and per-face build cost.
 
 ### Mesh repair
 
