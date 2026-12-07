@@ -15,6 +15,10 @@ It's made for real-world files, including messy ones: CAD exports, coarse OpenSC
 
 <a href="https://buymeacoffee.com/tunathefirst"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=%E2%98%95&slug=TunaTheFirst&button_colour=5F7FFF&font_colour=ffffff&font_family=Poppins&outline_colour=000000&coffee_colour=FFDD00" alt="Buy Me a Coffee" height="40"></a>
 
+## Browser MVP
+
+Open a simple closed STL and download a solid STEP file locally in Chrome. See the [browser setup and verification](web/README.md) for the supported six-face models.
+
 ## What's new in 3.0
 
 The engine now tries to rebuild the surfaces the designer drew, at the sizes and angles they drew them, instead of anything that merely fits the mesh.

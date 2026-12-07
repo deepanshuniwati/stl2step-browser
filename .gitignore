@@ -27,3 +27,8 @@ test files/**/*.STL
 # macOS
 .DS_Store
 engine/mmm/_build.py
+
+# Browser runtime and local browser verification artifacts
+/web/runtime/
+/.playwright-cli/
+/output/playwright/

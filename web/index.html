@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <title>Mesh Mix-S2C</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Mesh Mix-S2C</h1>
+    <p class="intro">Convert a closed, six-face mechanical STL to a solid STEP file in your browser.</p>
+    <section aria-label="STL conversion">
+      <label for="stl">Choose an STL file</label>
+      <input id="stl" type="file" accept=".stl">
+      <div class="actions">
+        <button id="convert" type="button" disabled>Convert to STEP</button>
+        <button id="sample" type="button">Try sample block</button>
+      </div>
+      <div class="feedback">
+        <p id="status" role="status">Choose an STL or try the 40 × 30 × 20 mm sample.</p>
+        <a id="download" hidden>Download STEP</a>
+      </div>
+    </section>
+    <p class="details">ASCII or binary STL · Up to 10,000 triangles and 2 MiB · Coordinates in millimeters · Files stay on this device</p>
+    <footer>
+      <a href="https://github.com/deepanshuniwati/mesh-mix-s2c-web/tree/web/wasm-mvp">Source</a>
+      <a href="../LICENSE">AGPL-3.0</a>
+      <a href="../NOTICE.md">Attribution</a>
+      <a href="../THIRD_PARTY_NOTICES.md">Dependency notices</a>
+    </footer>
+  </main>
+</body>
+</html>

@@ -68,11 +68,11 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS
 
 from . import stepio
-from .brep import BRepAssembler, PlanarSurface, make_compound, make_solid
+from .brep import make_compound, make_solid
+from .faceted import build_faceted_shell
 from .meshio import face_normals_areas, load_and_prepare
 from .planar import planar_regions
 from .report import NULL
-from .topology import RegionGraph
 
 PRESETS = {
     "cad": {
@@ -201,20 +201,6 @@ class Options:
 # ----------------------------------------------------------------------------
 # Exact (faceted) builder
 # ----------------------------------------------------------------------------
-
-
-def build_faceted_shell(shell, tol, report=NULL, progress=None):
-    V, F = shell.V, shell.F
-    topo = shell.topo
-    normals, areas = face_normals_areas(V, F)
-    labels, planes = planar_regions(V, F, topo, normals, areas, tol)
-    rg = RegionGraph(V, F, labels, topo)
-    surfaces = [PlanarSurface(c, n) for (c, n, _) in planes]
-    asm = BRepAssembler(V, rg, surfaces, tol, report)
-    faces = asm.build(progress)
-    if asm.failed_regions:
-        report.warn(f"{len(asm.failed_regions)} face(s) could not be built: {asm.failed_regions[:3]}")
-    return asm, faces
 
 
 def assemble_body(B, built_shells, closed_flags, tol, report=NULL):

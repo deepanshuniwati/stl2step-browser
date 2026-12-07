@@ -30,3 +30,15 @@ The Windows and Linux versions also bundle:
 | [AppImage runtime](https://github.com/AppImage/type2-runtime) (Linux) | running the AppImage | MIT |
 
 The full license texts are included with each package's source code at the links above.
+
+## Browser runtime
+
+The browser version uses these separate runtime downloads. OCP, Open CASCADE,
+Python, NumPy and SciPy are also covered by the upstream notices above. The
+browser wheel uses the no-VTK build.
+
+| Software | Used for | License |
+|---|---|---|
+| [Pyodide 314.0.7](https://github.com/pyodide/pyodide/blob/314.0.7/LICENSE) | CPython, Wasm runtime and package loader | MPL-2.0 with third-party notices in the license file |
+| [OCP.wasm](https://github.com/yeicor/OCP.wasm/blob/master/LICENSE) | Browser build recipes for the OCP bindings and OCCT | MIT |
+| [cadquery-ocp-novtk-OCP.wasm 8.0.1.1.post202609241841](https://pypi.org/project/cadquery-ocp-novtk-OCP.wasm/8.0.1.1.post202609241841/) | Python bindings and compiled CAD libraries | OCP and OCCT licenses above |

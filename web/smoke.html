@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>OCP.wasm STEP smoke test</title>
+<output id="result" aria-live="polite">Loading…</output>
+<script type="module">
+const worker = new Worker("./worker.js", {type: "module"});
+const result = document.querySelector("#result");
+worker.onmessage = ({data}) => { result.textContent = data.message; };
+worker.onerror = ({message}) => { result.textContent = message; };
+worker.postMessage({type: "smoke"});
+</script>
+</html>
