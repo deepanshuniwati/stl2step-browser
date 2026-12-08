@@ -108,8 +108,10 @@ fn watertight(mesh: &Triangulation) -> bool {
 }
 
 /// Turn triangles to agree with their neighbours across manifold edges, and
-/// each closed piece to face outward. Returns how many triangles moved.
-fn orient(mesh: &mut Triangulation) -> usize {
+/// orient each closed piece as the solid it belongs to: an outer shell faces
+/// outward, a cavity inside it faces inward (as the native engine's
+/// `organise_bodies` does). Returns how many triangles moved.
+pub fn orient(mesh: &mut Triangulation) -> usize {
     let count = mesh.triangles.len();
     if count == 0 {
         return 0;
@@ -169,22 +171,39 @@ fn orient(mesh: &mut Triangulation) -> usize {
         }
     }
 
-    // Make each closed piece face outward. A piece that is still open has no
-    // meaningful volume; its triangles are left as the neighbour walk left
-    // them.
+    // Group the pieces and measure each one. A piece that is still open has
+    // no meaningful volume; its triangles are left as the neighbour walk
+    // left them.
+    struct Piece {
+        members: Vec<usize>,
+        closed: bool,
+        volume: f64,
+        lo: [f64; 3],
+        hi: [f64; 3],
+    }
     let mut component = vec![usize::MAX; count];
-    let mut components = 0usize;
+    let mut pieces: Vec<Piece> = Vec::new();
     for start in 0..count {
         if component[start] != usize::MAX {
             continue;
         }
+        let index = pieces.len();
         let mut members = Vec::new();
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
         let mut queue = VecDeque::from([start]);
-        component[start] = components;
-        while let Some(index) = queue.pop_front() {
-            members.push(index);
+        component[start] = index;
+        while let Some(face) = queue.pop_front() {
+            members.push(face);
+            for corner in mesh.triangles[face] {
+                let point = mesh.positions[corner as usize];
+                for (axis, value) in [point.x, point.y, point.z].into_iter().enumerate() {
+                    lo[axis] = lo[axis].min(value);
+                    hi[axis] = hi[axis].max(value);
+                }
+            }
             for k in 0..3 {
-                let (a, b) = (mesh.triangles[index][k], mesh.triangles[index][(k + 1) % 3]);
+                let (a, b) = (mesh.triangles[face][k], mesh.triangles[face][(k + 1) % 3]);
                 let key = (a.min(b), a.max(b));
                 let Some(edges) = uses.get(&key) else {
                     continue;
@@ -193,36 +212,81 @@ fn orient(mesh: &mut Triangulation) -> usize {
                     continue;
                 }
                 for &(other, _) in edges {
-                    if other != index && component[other] == usize::MAX {
-                        component[other] = components;
+                    if other != face && component[other] == usize::MAX {
+                        component[other] = index;
                         queue.push_back(other);
                     }
                 }
             }
         }
-        let closed = members.iter().all(|&index| {
+        let closed = members.iter().all(|&face| {
             (0..3).all(|k| {
-                let (a, b) = (mesh.triangles[index][k], mesh.triangles[index][(k + 1) % 3]);
+                let (a, b) = (mesh.triangles[face][k], mesh.triangles[face][(k + 1) % 3]);
                 uses.get(&(a.min(b), a.max(b)))
                     .is_some_and(|edges| edges.len() == 2)
             })
         });
-        if closed {
-            let volume: f64 = members
+        let volume = if closed {
+            members
                 .iter()
-                .map(|&index| {
-                    let [a, b, c] = mesh.triangles[index].map(|v| mesh.positions[v as usize]);
+                .map(|&face| {
+                    let [a, b, c] = mesh.triangles[face].map(|v| mesh.positions[v as usize]);
                     a.to_vector().dot((b - a).cross(c - a)) / 6.0
                 })
-                .sum();
-            if volume < 0.0 {
-                for &index in &members {
-                    mesh.triangles[index].swap(1, 2);
-                    flipped += 1;
-                }
+                .sum()
+        } else {
+            0.0
+        };
+        pieces.push(Piece {
+            members,
+            closed,
+            volume,
+            lo,
+            hi,
+        });
+    }
+
+    // The stored winding says which shells are cavities: a shell inside
+    // another and wound the opposite way round is the hollow's inner wall.
+    // (Two shells nested the same way round are separate parts.) Orient
+    // outermost shells outward and cavities inward, keeping that relation.
+    let mut order: Vec<usize> = (0..pieces.len())
+        .filter(|&index| pieces[index].closed && pieces[index].volume != 0.0)
+        .collect();
+    order.sort_by(|&a, &b| pieces[b].volume.abs().total_cmp(&pieces[a].volume.abs()));
+    let mut cavity = vec![false; pieces.len()];
+    for &inside in &order {
+        let mut parent: Option<usize> = None;
+        for &outside in &order {
+            if outside == inside
+                || pieces[outside].volume.abs() <= pieces[inside].volume.abs()
+                || (0..3).any(|axis| {
+                    pieces[inside].lo[axis] < pieces[outside].lo[axis]
+                        || pieces[inside].hi[axis] > pieces[outside].hi[axis]
+                })
+            {
+                continue;
+            }
+            if parent.is_none_or(|other| pieces[outside].volume.abs() < pieces[other].volume.abs())
+            {
+                parent = Some(outside);
             }
         }
-        components += 1;
+        cavity[inside] = parent.is_some_and(|outside| {
+            !cavity[outside] && (pieces[inside].volume > 0.0) != (pieces[outside].volume > 0.0)
+        });
+    }
+    for (index, piece) in pieces.iter().enumerate() {
+        if !piece.closed || piece.volume == 0.0 {
+            continue;
+        }
+        let want_positive = !cavity[index];
+        if (piece.volume > 0.0) != want_positive {
+            for &face in &piece.members {
+                mesh.triangles[face].swap(1, 2);
+                flipped += 1;
+            }
+        }
     }
     flipped
 }
@@ -424,9 +488,50 @@ pub fn clean(mesh: &Triangulation, weld: f64) -> (Triangulation, usize, usize, u
     }
 }
 
-/// Fill the open rims of a mesh. Small holes get a curved patch; a large
-/// opening is filled flat without refinement only after the normal attempt,
-/// and is counted separately because such a patch is an estimate.
+/// Whether every vertex of a rim lies on one plane, within `tolerance`.
+/// A missing face of a CAD part has such a rim; a hole worn through a curved
+/// surface does not. The plane is the rim's own (Newell) normal, so it does
+/// not care which way the rim runs.
+fn planar_rim(editable: &Editable, rim: &ogeom::mesh::Rim, tolerance: f64) -> bool {
+    let mut points = Vec::with_capacity(rim.edges.len());
+    for &edge in &rim.edges {
+        if let Some([from, _]) = editable.edge(edge)
+            && let Some(point) = editable.position(from)
+        {
+            points.push(point);
+        }
+    }
+    if points.len() < 3 {
+        return false;
+    }
+    let count = points.len() as f64;
+    let mut sum = ogeom::math::Vector::ZERO;
+    for point in &points {
+        sum += point.to_vector();
+    }
+    let centre = sum * (1.0 / count);
+    let mut normal = ogeom::math::Vector::ZERO;
+    for index in 0..points.len() {
+        let a = points[index].to_vector() - centre;
+        let b = points[(index + 1) % points.len()].to_vector() - centre;
+        normal += a.cross(b);
+    }
+    let length = normal.magnitude();
+    if !length.is_finite() || length <= 0.0 {
+        return false;
+    }
+    let normal = normal * (1.0 / length);
+    points
+        .iter()
+        .all(|point| (point.to_vector() - centre).dot(normal).abs() <= tolerance)
+}
+
+/// Fill the open rims of a mesh. A rim whose vertices lie on one plane is a
+/// missing face, so it is filled flat and unrefined: fairing a big CAD face
+/// would dome it into several tilted planes. Other small holes get a curved
+/// patch; a large opening is filled flat without refinement only after the
+/// normal attempt, and is counted separately because such a patch is an
+/// estimate.
 pub fn fill_holes(
     mesh: &Triangulation,
     weld: f64,
@@ -445,7 +550,21 @@ pub fn fill_holes(
         // most of the part may be a missing side: try it flat afterwards,
         // and report that the patch was estimated.
         let large = rim.span > max_span && rim.edges.len() > 8;
-        let attempts = if large {
+        // An STL's vertices are rounded to float32, so a real plane's rim is
+        // not bit-exact; allow the encoding quantum and a small share of the
+        // rim's own size.
+        let planar = planar_rim(&editable, &rim, weld.max(rim.span * 1e-4));
+        let attempts = if planar {
+            // A missing face: keep it flat and unrefined, so recognition can
+            // merge it with the part's planar faces (a fairing would dome it).
+            [
+                Some(Fill {
+                    fairing: Fairing::Flat,
+                    refine: false,
+                }),
+                None,
+            ]
+        } else if large {
             // A large opening is usually one flat side. Refining it would
             // add a curved membrane that the mesh never had.
             [
@@ -744,12 +863,135 @@ pub fn repair(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ogeom::algo::make_box;
     use ogeom::io::stl;
+    use ogeom::math::{Direction, Frame, Point};
+    use ogeom::mesh::{Deflection, triangulate};
 
     fn block() -> Triangulation {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/samples/block.stl");
         let bytes = std::fs::read(path).expect("the sample block is committed");
         stl::read(&bytes, Tolerances::millimetres()).expect("the block reads")
+    }
+
+    fn box_mesh(origin: Point, size: (f64, f64, f64)) -> Triangulation {
+        let mut document = ogeom::doc::Document::new();
+        let frame = Frame::new(
+            origin,
+            Direction::Z,
+            Direction::X,
+            Tolerances::millimetres(),
+        )
+        .unwrap();
+        let built = make_box(document.model_mut(), frame, size, Tolerances::millimetres()).unwrap();
+        triangulate(
+            document.model(),
+            &built.shape,
+            Deflection::default(),
+            Tolerances::millimetres(),
+        )
+        .unwrap()
+    }
+
+    fn join(outer: Triangulation, mut inner: Triangulation, inward: bool) -> Triangulation {
+        let offset = outer.positions.len() as u32;
+        let mut mesh = outer;
+        mesh.positions.append(&mut inner.positions);
+        for triangle in &inner.triangles {
+            let mut triangle = triangle.map(|index| index + offset);
+            if inward {
+                triangle.swap(1, 2);
+            }
+            mesh.triangles.push(triangle);
+        }
+        mesh
+    }
+
+    #[test]
+    fn keeps_a_cavity_facing_into_the_cavity() {
+        let outer = box_mesh(Point::new(0.0, 0.0, 0.0), (40.0, 40.0, 40.0));
+        let inner = box_mesh(Point::new(10.0, 10.0, 10.0), (20.0, 20.0, 20.0));
+        let mut mesh = join(outer, inner, true);
+        assert!(watertight(&mesh));
+        assert!(
+            (mesh.volume() - (64_000.0 - 8_000.0)).abs() < 1e-6,
+            "{}",
+            mesh.volume()
+        );
+        // The hollow part's cavity already faces the right way: nothing turns.
+        assert_eq!(orient(&mut mesh), 0);
+        assert!(
+            (mesh.volume() - (64_000.0 - 8_000.0)).abs() < 1e-6,
+            "{}",
+            mesh.volume()
+        );
+    }
+
+    #[test]
+    fn turns_an_inside_out_solid_outward() {
+        let mut mesh = box_mesh(Point::new(0.0, 0.0, 0.0), (40.0, 40.0, 40.0));
+        for triangle in &mut mesh.triangles {
+            triangle.swap(1, 2);
+        }
+        assert!(watertight(&mesh));
+        assert!(mesh.volume() < 0.0);
+        assert_eq!(orient(&mut mesh), 12);
+        assert!((mesh.volume() - 64_000.0).abs() < 1e-6, "{}", mesh.volume());
+    }
+
+    #[test]
+    fn fills_a_large_planar_opening_flat() {
+        // Two triangles of the block's top make a four-edge rectangular
+        // opening spanning the part. Repair must close it in its plane, not
+        // fair a dome across it (which recognition then splits into tilted
+        // planes).
+        let mut mesh = block();
+        let top = mesh
+            .triangles
+            .iter()
+            .position(|triangle| {
+                triangle
+                    .iter()
+                    .all(|&index| (mesh.positions[index as usize].z - 20.0).abs() < 1e-9)
+            })
+            .expect("the block has a top facet");
+        let first = mesh.triangles[top];
+        let shared = mesh
+            .triangles
+            .iter()
+            .enumerate()
+            .find(|(index, triangle)| {
+                *index != top
+                    && triangle
+                        .iter()
+                        .filter(|value| first.contains(value))
+                        .count()
+                        == 2
+                    && triangle
+                        .iter()
+                        .all(|&index| (mesh.positions[index as usize].z - 20.0).abs() < 1e-9)
+            })
+            .map(|(index, _)| index)
+            .expect("the block's top has a neighbouring facet");
+        let removed = [first, mesh.triangles[shared]];
+        let vertices = mesh.positions.len();
+        mesh.triangles
+            .retain(|triangle| !removed.contains(triangle));
+        assert!(!watertight(&mesh));
+        let (repaired, report) = repair(&mesh, 1e-6, 53.85, Tolerances::millimetres());
+        assert!(report.closed, "{report:?}");
+        assert_eq!(report.holes_filled, 1);
+        // A flat fill of the four-edge opening is two triangles on its own
+        // corners; a fairing would add and lift vertices.
+        assert_eq!(repaired.positions.len(), vertices);
+        assert_eq!(repaired.triangles.len(), mesh.triangles.len() + 2);
+        assert!(
+            repaired
+                .positions
+                .iter()
+                .all(|point| point.z <= 20.0 + 1e-6),
+            "the patch left the opening's plane"
+        );
     }
 
     #[test]

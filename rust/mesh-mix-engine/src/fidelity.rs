@@ -768,6 +768,11 @@ fn weld_mesh(mesh: &Triangulation, tolerance: f64) -> Triangulation {
     let mut out = Triangulation::new();
     out.positions = positions;
     out.triangles = triangles;
+    // An STL's triangles are not guaranteed to agree with their neighbours,
+    // and a hollow part's inner wall must face into the cavity, not outward
+    // like its outer wall. Distances do not care, but the direction check
+    // does: an unoriented mesh reports half of a hollow part as wrong way.
+    crate::repair::orient(&mut out);
     out
 }
 
@@ -1637,7 +1642,7 @@ impl Rng {
 mod tests {
     use super::*;
     use ogeom::algo::{Built, make_box, make_cylinder, make_sphere, solid_from_mesh};
-    use ogeom::math::Frame;
+    use ogeom::math::{Direction, Frame, Point};
 
     fn tol() -> Tolerances {
         Tolerances::millimetres()
@@ -1740,5 +1745,53 @@ mod tests {
         .unwrap();
         let verdict = judge_shape(&out_document, &out.shape, &mesh);
         assert!(verdict.ok, "{verdict:?}");
+    }
+
+    #[test]
+    fn a_hollow_box_is_judged_with_its_cavity_inward() {
+        let (outer_document, outer_shape) =
+            model(|model| make_box(model, Frame::WORLD, (40.0, 40.0, 40.0), tol()).unwrap());
+        let (inner_document, inner_shape) = model(|model| {
+            let frame = Frame::new(
+                Point::new(10.0, 10.0, 10.0),
+                Direction::Z,
+                Direction::X,
+                tol(),
+            )
+            .unwrap();
+            make_box(model, frame, (20.0, 20.0, 20.0), tol()).unwrap()
+        });
+        let mut mesh = mesh_of(&outer_document, &outer_shape);
+        let inner = mesh_of(&inner_document, &inner_shape);
+        let offset = mesh.positions.len() as u32;
+        mesh.positions.extend(inner.positions.iter().copied());
+        for triangle in &inner.triangles {
+            let [a, b, c] = triangle.map(|index| index + offset);
+            // A cavity's wall faces into the cavity: the inner shell's
+            // signed volume is negative while the outer's is positive.
+            mesh.triangles.push([a, c, b]);
+        }
+        let mut out_document = Document::new();
+        let out = solid_from_mesh(
+            out_document.model_mut(),
+            &mesh,
+            &ogeom::algo::MeshSolidOptions::default(),
+            tol(),
+        )
+        .unwrap();
+        assert!(out.closed, "{:?}", out.report);
+        assert_eq!(out.report.faces, 12, "{:?}", out.report);
+        let volume = ogeom::algo::volume_properties(
+            out_document.model(),
+            &out.shape,
+            Deflection::default(),
+            tol(),
+        )
+        .unwrap()
+        .mass;
+        assert!((volume - (64_000.0 - 8_000.0)).abs() < 1.0, "{volume}");
+        let verdict = judge_shape(&out_document, &out.shape, &mesh);
+        assert!(verdict.ok, "{verdict:?}");
+        assert_eq!(verdict.wrong_way, 0.0, "{verdict:?}");
     }
 }

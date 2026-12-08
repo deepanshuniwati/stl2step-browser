@@ -70,7 +70,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let bytes = fs::read(&args[1]).map_err(|error| format!("read {}: {error}", args[1]))?;
     let stl_mesh = stl::read_with_quantum(&bytes, Tolerances::millimetres())
         .map_err(|error| format!("read {}: {error}", args[1]))?;
-    let mesh = stl_mesh.mesh;
+    let mut mesh = stl_mesh.mesh;
     let diag = diagonal(&mesh);
     if !diag.is_finite() || diag <= 0.0 {
         return Err("the mesh has no usable extent".into());
@@ -83,6 +83,19 @@ fn run(args: &[String]) -> Result<(), String> {
         .min(diag * 1e-4)
         .max(diag * 1e-6)
         .max(1e-9);
+
+    // The converter recognises surfaces in a repaired mesh when the STL is
+    // open, and the browser judges that same mesh. An open STL judged as it
+    // stands would be missing the filled faces and disagree with the result
+    // the shape was built from. Judge the repaired mesh, as the native
+    // judge's `load_and_prepare` does.
+    if !mesh.is_closed() {
+        let (repaired, report) =
+            mesh_mix_engine::repair_mesh(&mesh, weld, diag, Tolerances::millimetres());
+        if report.closed {
+            mesh = repaired;
+        }
+    }
 
     let text =
         fs::read_to_string(&args[2]).map_err(|error| format!("read {}: {error}", args[2]))?;

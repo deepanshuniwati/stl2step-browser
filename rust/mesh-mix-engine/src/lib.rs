@@ -11,6 +11,11 @@ pub mod fidelity;
 mod repair;
 mod shapes;
 
+// A STEP is judged against the same repaired and oriented mesh the converter
+// recognised its surfaces in, and that a cavity's inner wall faces into the
+// cavity. Both are useful to the test tools as well.
+pub use repair::{RepairReport, orient as orient_mesh, repair as repair_mesh};
+
 use fidelity::{JudgeOptions, Verdict, box_like, judge};
 use ogeom::algo::{
     MeshSolid, MeshSolidOptions, MeshSolidReport, make_sphere, solid_from_mesh, volume_properties,
