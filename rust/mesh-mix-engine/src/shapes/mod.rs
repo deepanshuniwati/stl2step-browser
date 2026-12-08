@@ -4,6 +4,7 @@
 //! only after checking every vertex and face it recognizes. A detector that
 //! is not certain returns `None`, and general recognition runs as before.
 
+pub(crate) mod blend;
 mod boxy;
 mod cone;
 mod cylinder;

@@ -37,6 +37,7 @@ struct Timings {
     repair_ms: f64,
     volume_ms: f64,
     judge_ms: f64,
+    blend_ms: f64,
     fallback_ms: f64,
     faces_ms: f64,
     write_ms: f64,
@@ -287,6 +288,37 @@ pub fn convert_stl_bytes_with_progress_hint(
     timings.judge_ms = elapsed_ms(judge_start);
     let mut method = "cad";
     let mut fallback = None;
+    // A fillet network can leave hundreds of small planar strips. Try the
+    // public region-union + patch candidate when the ordinary result is
+    // face-heavy; the candidate must pass the same judge and a close volume
+    // check before it replaces anything.
+    if verdict.fit_ok && out.report.faces > 100 && out.report.faces <= 1_500 {
+        progress("trying blend patches");
+        let blend_start = Instant::now();
+        if let Some((blend_document, blend_solid)) =
+            shapes::blend::try_build(&mesh, tol, options.quantum, Some(weld))
+        {
+            let blend_verdict = judge(
+                &blend_document,
+                &blend_solid.shape,
+                &mesh,
+                judge_tolerance,
+                weld,
+                judge_options,
+            );
+            if blend_verdict.fit_ok
+                && blend_verdict.ok
+                && blend_solid.report.faces < out.report.faces
+            {
+                document = blend_document;
+                out = blend_solid;
+                verdict = blend_verdict;
+                method = "blend";
+                fast_path = None;
+            }
+        }
+        timings.blend_ms = elapsed_ms(blend_start);
+    }
     if !verdict.fit_ok {
         // The CAD result did not follow the mesh. Try the exact faceted
         // build before saving it; this is the native engine's other method
@@ -447,6 +479,7 @@ pub fn convert_stl_bytes_with_progress_hint(
             "repair_ms": timings.repair_ms,
             "volume_ms": timings.volume_ms,
             "judge_ms": timings.judge_ms,
+            "blend_ms": timings.blend_ms,
             "fallback_ms": timings.fallback_ms,
             "faces_ms": timings.faces_ms,
             "write_ms": timings.write_ms,

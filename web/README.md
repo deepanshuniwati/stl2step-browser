@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=25` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=27` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -260,17 +260,20 @@ The full baseline and workstream results are in
 - **Complex verifier:** `web/tests/parity_cad.py` compares native/Rust face
   counts, surface types, volume, OCP and both judges across the CAD suite;
   `web/tests/browser-cad-complex.js` covers the browser.
-- **Fillet rounds:** no-go for a safe public-option fix. The 44-face prototype
-  is documented but not shipped; the required kernel changes are in
-  `ROUNDS.md`.
-- **Swept fillets:** the tube can be built exactly once its plate, boss, bore
-  and joint fillets are detected, but that generic detector is not written
-  yet. The cam’s exact closed fillet has a concrete kernel/STEP gap; the
-  sampled 35-face loft is approximate and not wired in. See `SWEEP.md`.
+- **Fillet rounds:** the production blend candidate now reaches native
+  **44 faces** for `cad_bracket_fillets` (8 plane, 20 cylinder, 10 sphere,
+  4 torus, 2 B-spline), 23,454.52 mm³, both judges and OCP pass. It uses
+  public region union + patch fitting with a volume gate; the deeper kernel
+  changes in `ROUNDS.md` remain the general fix.
+- **Swept fillets:** the same blend candidate reduces the tube to **45
+  faces** (native 16) with a passing judge and OCP. The probe’s exact 13-face
+  construction still needs a generic plate/boss/bore/joint detector. The cam’s
+  exact closed fillet has a concrete kernel/STEP gap; the sampled 35-face
+  loft is approximate and not wired in. See `SWEEP.md`.
 
-Current complex-suite gate failures are the known remaining features:
-`cad_bracket_fillets`, `cad_cam_fillet`, `cad_tube_fillet` and the
-`cad_bevel_gear` timeout. The tapered boss and enclosure now pass.
+Current complex-suite gate failures are `cad_cam_fillet`, the tube’s
+native-face-count gate and the `cad_bevel_gear` timeout. The bracket,
+tapered boss and enclosure now pass.
 
 ### Mesh repair
 
@@ -336,7 +339,7 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.1 s (torus fast path) |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 106–116 s browser, 19.5 s + 9.1 s judge native |
 
-The conversion Wasm module is about 9.82 MB (uncompressed, after linking the
+The conversion Wasm module is about 9.94 MB (uncompressed, after linking the
 prism/revolution/loft builders and the judge) and is built from `ogeom` and its dependencies.
 The optional WebGPU preview module is about 0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
@@ -522,9 +525,10 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
   `ogeom` fits B-spline patches, but not the desktop’s Instant Meshes path.
 - **Feature recognition**: `ogeom` recognises general surfaces and sweeps, and
   a ruled-loft fast path now handles tapered bosses exactly. It does not yet
-  recover the native fillet rounds on the L bracket (487 vs 44 faces), the
-  cam/tube swept joints, or the desktop’s thread, screw, gear and
-  design-intent rules. See `PHASE4.md` and `ROUNDS.md`/`SWEEP.md`.
+  recover the native fillet rounds on the L bracket (now 44 via the blend
+  candidate), the tube’s native 16-face feature model (currently 45), the cam
+  swept joint, or the desktop’s thread, screw, gear and design-intent rules.
+  See `PHASE4.md` and `ROUNDS.md`/`SWEEP.md`.
 - **Fidelity/judge**: the two-way distance, normal, mesh-kind, certainty,
   second-check, per-face fault and faceted-fallback gate are now in place
   (`PHASE3.md`). The exact facets are the valid fallback, so there is no

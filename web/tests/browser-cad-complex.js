@@ -38,6 +38,7 @@ async (page) => {
     {name: "cad_mixed_boolean", faces: 10},
     {name: "cad_cross_holes_chamfer", faces: 29},
     {name: "cad_tapered_boss", faces: 11},
+    {name: "cad_bracket_fillets", faces: 44},
   ];
 
   async function convertOne(item, optional = false) {
@@ -47,6 +48,7 @@ async (page) => {
     await convert.click();
     await page.waitForFunction(
       () => window.meshMixLastResult?.report,
+      null,
       {timeout: 300_000},
     );
     const elapsed = (Date.now() - start) / 1000;
@@ -61,7 +63,7 @@ async (page) => {
 
     const stepName = `browser-cad-${item.name}.step`;
     const [file] = await Promise.all([
-      page.waitForEvent("download"),
+      page.waitForEvent("download", {timeout: 300_000}),
       download.click(),
     ]);
     await file.saveAs(`output/playwright/${stepName}`);
@@ -93,7 +95,7 @@ async (page) => {
       results.push(result);
       return result;
     }
-    if (report.method !== "cad") {
+    if (!["cad", "blend"].includes(report.method)) {
       throw new Error(`${item.name}: method ${report.method} (fallback ${report.fallback})`);
     }
     if (report.judge?.fit_ok !== true) {
@@ -129,7 +131,7 @@ async (page) => {
   };
   // Save the machine-readable browser summary next to the STEP files.
   const [jsonFile] = await Promise.all([
-    page.waitForEvent("download"),
+    page.waitForEvent("download", {timeout: 300_000}),
     page.evaluate((text) => {
       const anchor = document.createElement("a");
       anchor.href = URL.createObjectURL(new Blob([text], {type: "application/json"}));

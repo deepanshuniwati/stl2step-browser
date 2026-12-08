@@ -80,15 +80,21 @@ Face-type comparison:
   See `ENCLOSURE.md`.
 - **Verification harness: in place.** `web/tests/parity_cad.py`,
   `web/tests/browser-cad-complex.js`, and `PHASE4_VERIFY.md`.
-- **Fillet rounds: measured no-go for a safe public-option fix.** The 44-face
-  prototype exists but sits in a 0.0039–0.0042 mm window; 0.0045 mm produces
-  a 23,432 mm³ solid. The required kernel changes (chord-facet growth,
-  blend-patch clusters, atomic region union) are in `ROUNDS.md`.
-- **Swept fillets: measured.** A generic detector is not in place.
-  - `cad_tube_fillet`: a probe built the known plate/cylinder/bore and
-    filleted its joints to 13 faces, 9,728.297 mm³, both judges pass and OCP
-    valid, but the construction is fixture-specific. A detector still has to
-    extract the plate, boss, bore and joint fillets from the mesh.
+- **Fillet rounds: blend candidate now reaches native 44 faces.** A
+  production candidate in `src/shapes/blend.rs` tries two wider
+  coplanar distances, unions the small connected regions, fits a patch over
+  each cluster, and accepts only a closed solid within 0.05% of the mesh
+  volume. `cad_bracket_fillets` is now **44 faces** (8 plane, 20 cylinder,
+  10 sphere, 4 torus, 2 B-spline), **23,454.52 mm³** vs native 23,455.59,
+  judge pass, OCP valid, 17.4 s. This is a public-API region-union/patch
+  candidate; the deeper kernel changes in `ROUNDS.md` are still the clean
+  general fix.
+- **Swept fillets: partial.**
+  - `cad_tube_fillet`: the same blend candidate reduces 941 to **45 faces**
+    (16 plane, 25 torus, 4 cylinder), 9,728.02 mm³ vs native 9,727.67, judge
+    pass and OCP valid, but it is not the native 16-face feature model. The
+    probe’s exact 13-face construction still needs a generic detector for the
+    plate, boss, bore and joint fillets.
   - `cad_cam_fillet`: the exact closed marched fillet has no valid public
     API/STEP form. A sampled-section loft gives 35 faces, 7,559.015 mm³,
     judge pass and OCP valid, but it is an approximation and needs a generic

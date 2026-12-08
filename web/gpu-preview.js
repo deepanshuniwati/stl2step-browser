@@ -101,8 +101,8 @@ export async function setupGpuPreview() {
   }
   setStatus("GPU: starting WebGPU…");
   try {
-    const {default: init, create_preview} = await import("./gpu-engine/mesh_mix_gpu.js?v=25");
-    await init({module_or_path: new URL("./gpu-engine/mesh_mix_gpu_bg.wasm?v=25", import.meta.url)});
+    const {default: init, create_preview} = await import("./gpu-engine/mesh_mix_gpu.js?v=27");
+    await init({module_or_path: new URL("./gpu-engine/mesh_mix_gpu_bg.wasm?v=27", import.meta.url)});
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
     canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));

@@ -269,6 +269,10 @@ native judge also passes all four required browser STEPs (`ok=true`,
   11 faces (2 plane, 9 B-spline), 4,292.09 mm³ against native 4,289.59,
   both judges pass, OCP valid. See `PHASE4.md`; the 2,656-face row above is
   the pre-loft measurement.
+- `cad_bracket_fillets` was fixed after this baseline by the blend candidate:
+  44 faces, 23,454.52 mm³, both judges pass, OCP valid. `cad_tube_fillet`
+  drops from 941 to 45 faces with the same candidate; native has 16, so it
+  remains a gate failure. See `PHASE4.md`.
 - The raw STL winding is now oriented before judging, and `judge.exe` repairs
   open STLs first, so `cad_hollow_sphere` and the enclosure no longer get the
   pessimistic wrong-way or raw-mesh distances.
