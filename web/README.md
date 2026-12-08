@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=23` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=25` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -124,9 +124,11 @@ unless it is certain; a failed check falls through to the old path unchanged.
 | Torus | PCA axis, Gauss-Newton R/r fit, whole-mesh verification | 0.05 s, one torus, 3,789.928015 mm³ |
 | Extrusion | two parallel caps, profile loop, exact prism | 0.008–0.04 s, 8 planes, 1,840 mm³ |
 | Revolution | axis, meridian profile, exact full revolution | 0.01–0.03 s, 3 planes + 2 cylinders, 1,709.0264 mm³ |
+| Loft | two parallel caps, affine profile, exact ruled loft | 0.7 s, 2 planes + 9 B-splines, 4,292.09 mm³ |
 
-The box, cylinder, cone, torus, extrusion and revolution paths are tested
-axis-aligned and rotated/translated; the sphere is tested through the GPU hint.
+The box, cylinder, cone, torus, extrusion, revolution and loft paths are
+tested axis-aligned and rotated/translated; the sphere is tested through the
+GPU hint.
 Every generated STEP is independently read back with native OCP. The JSON
 report carries `fast_path` (`"sphere"`, `"box"`, `"cylinder"`, `"cone"`,
 `"torus"`, `"extrusion"` or `"revolution"`); the UI says `exact … fast path`.
@@ -240,6 +242,36 @@ slow and did not finish in 30 minutes. The 1,000,000-triangle block judge uses
 an exact-box check and costs about 0.12 s; the browser block takes 5.4–6.0 s
 against 4.98 s before the judge.
 
+### Phase 4 complex CAD geometry
+
+The full baseline and workstream results are in
+[`rust/mesh-mix-engine/PHASE4.md`](../rust/mesh-mix-engine/PHASE4.md),
+[`ROUNDS.md`](../rust/mesh-mix-engine/ROUNDS.md),
+[`SWEEP.md`](../rust/mesh-mix-engine/SWEEP.md) and
+[`ENCLOSURE.md`](../rust/mesh-mix-engine/ENCLOSURE.md).
+
+- **Loft fast path:** `cad_tapered_boss` now takes `fast_path: "loft"`:
+  **11 faces** (2 planes + 9 B-splines), **4,292.09 mm³** against native
+  **4,289.59** (+0.06%), both judges pass, OCP valid, **0.7 s**. The detector
+  requires one outer loop on each cap and an affine profile; bevel gears with
+  an inner bore are rejected.
+- **Enclosure:** repaired correctly to **52 faces** and native volume; both
+  judges and OCP pass.
+- **Complex verifier:** `web/tests/parity_cad.py` compares native/Rust face
+  counts, surface types, volume, OCP and both judges across the CAD suite;
+  `web/tests/browser-cad-complex.js` covers the browser.
+- **Fillet rounds:** no-go for a safe public-option fix. The 44-face prototype
+  is documented but not shipped; the required kernel changes are in
+  `ROUNDS.md`.
+- **Swept fillets:** the tube can be built exactly once its plate, boss, bore
+  and joint fillets are detected, but that generic detector is not written
+  yet. The cam’s exact closed fillet has a concrete kernel/STEP gap; the
+  sampled 35-face loft is approximate and not wired in. See `SWEEP.md`.
+
+Current complex-suite gate failures are the known remaining features:
+`cad_bracket_fillets`, `cad_cam_fillet`, `cad_tube_fillet` and the
+`cad_bevel_gear` timeout. The tapered boss and enclosure now pass.
+
 ### Mesh repair
 
 Before recognition, a shape that is open or cannot be recognised goes through
@@ -304,8 +336,8 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.1 s (torus fast path) |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 106–116 s browser, 19.5 s + 9.1 s judge native |
 
-The conversion Wasm module is about 9.41 MB (uncompressed, after linking the
-prism/revolution builders and the judge) and is built from `ogeom` and its dependencies.
+The conversion Wasm module is about 9.82 MB (uncompressed, after linking the
+prism/revolution/loft builders and the judge) and is built from `ogeom` and its dependencies.
 The optional WebGPU preview module is about 0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
 ### Large files and stage timings
@@ -359,6 +391,7 @@ Generate the fixtures with Python 3.14 and native OCP:
 .\web\runtime\native\Scripts\python.exe web/tests/make_extrusion_revolution.py
 .\web\runtime\native\Scripts\python.exe web/tests/make_face_fault.py
 .\web\runtime\native\Scripts\python.exe tests/make_models.py cad
+.\web\runtime\native\Scripts\python.exe tests/make_models.py sweeps
 .\web\runtime\native\Scripts\python.exe web/tests/make_noisy_scan.py tests/models/cad_sphere.stl output/playwright/scan-noisy-sphere.stl
 ```
 
@@ -371,6 +404,7 @@ npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust r
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-sphere.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-primitives.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-sweeps.js
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-cad-complex.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-judge.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-judge-wavy.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-fallback.js
@@ -390,6 +424,9 @@ The acceptance tests are:
   rotated; each must report its exact `fast_path` and produce a solid.
 - `browser-sweeps.js` — L-shaped extrusion and stepped revolution, axis-aligned
   and rotated; each must report its exact `fast_path` and produce a solid.
+- `browser-cad-complex.js` — gear, plate, mixed boolean, chamfered cross holes
+  and the tapered loft; each must pass the judge, stay at or below the native
+  face count and produce a STEP for OCP.
 - `browser-judge.js` — block, flanged bushing and coarse plate must pass the
   judge, report the expected `mesh_kind`, and show `File checked`.
 - `browser-judge-wavy.js` — the 50,820-triangle wavy wall must pass the judge
@@ -434,6 +471,9 @@ Independent native checks:
 .\web\runtime\native\Scripts\python.exe web/tests/parity_judge.py output/playwright/wavy.stl output/playwright/browser-judge-wavy.step tests/models/cad_plate_holes_coarse.stl output/playwright/rust-cad_plate_holes_coarse.step
 .\web\runtime\native\Scripts\python.exe web/tests/parity_judge.py output/playwright/box-primitive.stl output/playwright/face-fault.step
 .\web\runtime\native\Scripts\python.exe web/tests/parity_judge.py output/playwright/scan-noisy-sphere.stl output/playwright/cad_sphere.step
+.\web\runtime\native\Scripts\python.exe web/tests/verify_valid_solid.py output/playwright/browser-cad-cad_tapered_boss.step output/playwright/browser-cad-cad_gear.step output/playwright/browser-cad-cad_plate_holes.step
+.\web\runtime\native\Scripts\python.exe web/tests/verify_enclosure.py
+.\web\runtime\native\Scripts\python.exe web/tests/parity_cad.py --only-cached --native-judge-timeout 120
 ```
 
 Rust tests:
@@ -480,8 +520,11 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
   (modifiers, supports, plates, split parts) are not implemented.
 - **Smooth preset**: no quad remesh, Catmull-Clark or smooth patch pipeline.
   `ogeom` fits B-spline patches, but not the desktop’s Instant Meshes path.
-- **Feature recognition**: `ogeom` recognises general surfaces and sweeps, but
-  not the desktop’s thread, screw, gear or design-intent rules.
+- **Feature recognition**: `ogeom` recognises general surfaces and sweeps, and
+  a ruled-loft fast path now handles tapered bosses exactly. It does not yet
+  recover the native fillet rounds on the L bracket (487 vs 44 faces), the
+  cam/tube swept joints, or the desktop’s thread, screw, gear and
+  design-intent rules. See `PHASE4.md` and `ROUNDS.md`/`SWEEP.md`.
 - **Fidelity/judge**: the two-way distance, normal, mesh-kind, certainty,
   second-check, per-face fault and faceted-fallback gate are now in place
   (`PHASE3.md`). The exact facets are the valid fallback, so there is no
@@ -499,14 +542,16 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
   recognition; multi-feature CAD parts and freeform scans still need a
   larger deadline or a future coarse-proxy/decimation step.
 
-Extrusion and revolution fast paths are now in place for their verified
-classes. The next implementation steps are: the Smooth candidate and
-preset/quality controls, faster scan recognition, the wavy mixed-slope
-revolution (the negative cone half-angle writer issue), faster
+Extrusion, revolution and ruled-loft fast paths are now in place for their
+verified classes. The next implementation steps are: the kernel blend-patch
+and region-union work from `ROUNDS.md` for fillet networks, generic tube/cam
+detectors from `SWEEP.md`, bevel-gear inner-loop loft support, the Smooth
+candidate and preset/quality controls, faster scan recognition, the wavy
+mixed-slope revolution (the negative cone half-angle writer issue), faster
 `MeshRegions::find` and per-face build for multi-feature/freeform meshes,
-OBJ/PLY/3MF input, and feature recognition. The coarse-proxy route was
-measured and rejected for now; see `PHASE2.md`. Mesh repair is in place for
-the common local defects.
+OBJ/PLY/3MF input, and thread/gear/design-intent recognition. The coarse-proxy
+route was measured and rejected for now; see `PHASE2.md`. Mesh repair is in
+place for the common local defects.
 
 ## License
 

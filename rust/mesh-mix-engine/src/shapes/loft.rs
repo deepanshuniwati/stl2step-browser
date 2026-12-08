@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 
-use ogeom::algo::{MeshSolid, make_edge, surface_properties, volume_properties};
+use ogeom::algo::{MeshSolid, make_edge, make_wire_welded, surface_properties, volume_properties};
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
 use ogeom::geom::{BSplineCurve, Curve, Curve3d, SurfaceGeometry};
@@ -95,6 +95,12 @@ const MOST_POLYGON_CORNERS: usize = 64;
 /// one wall face; a few more are accepted in case the kernel splits at a
 /// seam, but thousands are not a fast path.
 const MOST_FACES: usize = 64;
+
+/// How many edges a fitted profile is cut into before lofting. One closed
+/// periodic face integrates badly in OpenCASCADE's default volume rule (the
+/// tapered boss read back 4,043 mm³ against 4,292); several trimmed wall
+/// faces, as the native loft has, keep the volume exact.
+const PROFILE_SEGMENTS: usize = 9;
 
 pub(crate) fn detect(
     mesh: &Triangulation,
@@ -1390,6 +1396,29 @@ fn determinant_integral(map: &Affine2) -> Option<f64> {
     Some(integral)
 }
 
+/// Cut a closed profile curve into `PROFILE_SEGMENTS` trimmed edges and make
+/// one closed wire. The loft then makes one wall face per segment, which
+/// OpenCASCADE integrates correctly, instead of one periodic wall face.
+fn profile_wire(
+    model: &mut ogeom::topo::Model,
+    curve: &BSplineCurve,
+    tol: Tolerances,
+) -> Option<ogeom::topo::Shape> {
+    let (low, high) = curve.domain();
+    let mut edges = Vec::with_capacity(PROFILE_SEGMENTS);
+    for index in 0..PROFILE_SEGMENTS {
+        let start = low + (high - low) * index as f64 / PROFILE_SEGMENTS as f64;
+        let end = low + (high - low) * (index + 1) as f64 / PROFILE_SEGMENTS as f64;
+        let edge = make_edge(model, Curve::from(curve.clone()), (start, end), tol)
+            .ok()?
+            .shape;
+        edges.push(edge);
+    }
+    make_wire_welded(model, &edges, tol.confusion(), tol)
+        .ok()
+        .map(|built| built.shape)
+}
+
 /// Build the exact ruled loft and check it against the mesh.
 fn build_and_verify(
     mesh: &Triangulation,
@@ -1401,15 +1430,7 @@ fn build_and_verify(
     let height = fit.high_offset - fit.low_offset;
     let mut document = Document::new();
     let base_curve = fit.curve.clone();
-    let domain = base_curve.domain();
-    let base_edge = make_edge(
-        document.model_mut(),
-        Curve::from(base_curve.clone()),
-        domain,
-        tol,
-    )
-    .ok()?
-    .shape;
+    let base_wire = profile_wire(document.model_mut(), &base_curve, tol)?;
 
     // The top is the same control net carried by the affine map and lifted
     // to the high plane.
@@ -1432,18 +1453,10 @@ fn build_and_verify(
         })
         .collect();
     let top_curve = BSplineCurve::new(base_curve.knots().clone(), top_control, tol).ok()?;
-    let top_domain = top_curve.domain();
-    let top_edge = make_edge(
-        document.model_mut(),
-        Curve::from(top_curve),
-        top_domain,
-        tol,
-    )
-    .ok()?
-    .shape;
+    let top_wire = profile_wire(document.model_mut(), &top_curve, tol)?;
 
     let built =
-        make_loft_solid(document.model_mut(), &[base_edge, top_edge], &[], true, tol).ok()?;
+        make_loft_solid(document.model_mut(), &[base_wire, top_wire], &[], true, tol).ok()?;
 
     // The walls must close and the solid must stand on its own.
     let shells = explore_unique(document.model(), &built.shape, ShapeType::Shell).ok()?;
@@ -1909,8 +1922,8 @@ mod tests {
             detect(mesh, tolerance()).expect("the tapered loft is recognised");
         assert_eq!(kind, "loft");
         assert!(solid.closed);
-        assert_eq!(solid.report.faces, 3);
-        assert_eq!(solid.report.curved_faces, 1);
+        assert_eq!(solid.report.faces, PROFILE_SEGMENTS + 2);
+        assert_eq!(solid.report.curved_faces, PROFILE_SEGMENTS);
         assert_eq!(solid.report.triangles, mesh.triangles.len());
 
         let properties = volume_properties(

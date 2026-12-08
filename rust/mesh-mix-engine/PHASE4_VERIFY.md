@@ -262,28 +262,23 @@ native judge also passes all four required browser STEPs (`ok=true`,
   `cad_tapered_boss` are still far above the native face count. The gate
   reports them as `face-count` failures; they are the targets of the
   workstreams in `PHASE4.md`, not regressions introduced by the harness.
-- `cad_enclosure_shell` has two separate misses: the in-memory Rust judge
-  sees `wrong_way` 0.458 (fit_ok false), and the written STEP is 2.72% low in
-  volume (16,410.2 vs 15,963.1 mm3, 57 vs 52 faces). The native judge on the
-  written STEP reports a 277.5 mm2 planar face 0.6044 mm off the mesh,
-  `within` 0.9069, `face_poor` true. The harness reports all of them; the
-  browser still displays the in-memory verdict.
-- The raw STL winding is not oriented before judging (PHASE4 workstream 3):
-  `cad_hollow_sphere` gets Rust `within` 0.371 while the native judge, which
-  prepares the mesh, gets 1.000. Both pass, but the Rust judge is needlessly
-  pessimistic on this part; the enclosure's `wrong_way` 0.458 is the same
-  input problem.
+- `cad_enclosure_shell` was fixed after this baseline: 52 faces, native
+  volume, both judges pass and OCP is valid. See `ENCLOSURE.md`; the table
+  above is the pre-fix measurement.
+- `cad_tapered_boss` was fixed after this baseline by the `loft` fast path:
+  11 faces (2 plane, 9 B-spline), 4,292.09 mm³ against native 4,289.59,
+  both judges pass, OCP valid. See `PHASE4.md`; the 2,656-face row above is
+  the pre-loft measurement.
+- The raw STL winding is now oriented before judging, and `judge.exe` repairs
+  open STLs first, so `cad_hollow_sphere` and the enclosure no longer get the
+  pessimistic wrong-way or raw-mesh distances.
 - `cad_tube_fillet`'s in-memory report volume is 9,755.59 mm3 while the
   written Rust STEP reads back as 9,728.10 mm3 (0.28%). The gate uses the
   written STEP, which matches native (9,727.67). The in-memory report is the
   outlier; worth checking if the report volume is used as the acceptance
   number.
-- `web/serve.py` at this commit allows `web/app.js` but not
-  `web/gpu-preview.js` or `web/gpu-engine`, so the page's module graph fails
-  with 404s and the Convert button stays disabled. The acceptance run above
-  used a plain `python -m http.server`; `serve.py` needs those paths added
-  (or the harness needs to run against the static server) before the
-  documented `serve.py` workflow works for the browser test.
+- `web/serve.py` now allows `web/gpu-preview.js` and `web/gpu-engine`; the
+  documented server workflow and the plain static server both serve the page.
 - The native judge with `DESIGN_VERDICT_FACE=1` is the most expensive part of
   a run on face-heavy models. Use `--no-native-judge` for a quick conversion
   check and `--native-judge-timeout` to bound it.

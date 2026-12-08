@@ -16,7 +16,7 @@ Browser: `mm-convert` release binary on the same STL. Times are wall clock.
 | `cad_bracket_fillets` | 44 | 64.4 s | 487 | 11.8 s | pass |
 | `cad_cam_fillet` | 82 | 289.2 s | 3,779 | 21.3 s | pass |
 | `cad_tube_fillet` | 16 | 190.1 s | 941 | 35.5 s | pass |
-| `cad_tapered_boss` | 11 | 149.2 s | 2,656 | 1.1 s | pass |
+| `cad_tapered_boss` | 11 | 149.2 s | **11** | 0.7 s | pass (`loft` fast path) |
 | `cad_enclosure_shell` | 52 | 17.1 s | 57 → **52** | 1.0 s → 4.5 s | **fail → pass** (fixed; see `ENCLOSURE.md`) |
 | `cad_gear` | 75 | 9.9 s | 75 | 0.13 s | pass |
 | `cad_bevel_gear` | timeout | >300 s | timeout | >90 s | not measured |
@@ -35,7 +35,7 @@ Face-type comparison:
   plane + 17 cylinder + 11 torus + 1 cone + 168 B-spline.
 - `cad_tube_fillet`: native 8 plane + 3 cylinder + 5 B-spline; Rust 851
   plane + 3 cylinder + 35 torus + 52 B-spline.
-- `cad_tapered_boss`: native 2 plane + 9 B-spline; Rust 2,656 plane.
+- `cad_tapered_boss`: now native 2 plane + 9 B-spline on both sides; the `loft` fast path fixes this case.
 - `cad_enclosure_shell`: fixed to the same 12 plane + 24 cylinder + 16
   sphere as native. The missing cavity ceiling was previously repaired as a
   curved dome, and nested cavity shells were oriented outward. Both are
@@ -93,5 +93,13 @@ Face-type comparison:
     API/STEP form. A sampled-section loft gives 35 faces, 7,559.015 mm³,
     judge pass and OCP valid, but it is an approximation and needs a generic
     rounded-prism detector. Details and API gaps are in `SWEEP.md`.
-- **Bevel gear: still a known timeout** on both engines unless the loft fast
-  path lands.
+- **Loft: done for one-outer-loop tapered profiles.** `cad_tapered_boss`
+  now uses `fast_path: "loft"`: 11 faces, 2 planes + 9 B-splines,
+  volume 4,292.09 mm3 against native 4,289.59 (+0.06%), both judges pass,
+  OCP valid, 0.7 s. The profile is cut into nine trimmed edges before the
+  loft; one closed periodic wall face read back at 4,043 mm3 under
+  OpenCASCADE's default volume rule, while the nine-face wall reads
+  4,292.28 mm3. The bevel gear has two cap loops (outer + bore), so the
+  current detector rejects it by design.
+- **Bevel gear: still a known timeout** on both engines; supporting its
+  inner bore is the next loft extension.

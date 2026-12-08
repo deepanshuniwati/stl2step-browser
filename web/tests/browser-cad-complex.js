@@ -2,9 +2,7 @@ async (page) => {
   // Phase 4 browser acceptance: a few fast complex CAD parts. Each required
   // case must convert through the CAD path (not the exact-facet fallback),
   // pass the Rust judge, download its STEP for OCP, and stay at or below the
-  // native face count. The tapered boss is optional until the loft fast path
-  // lands: while it still produces thousands of faces it is recorded as
-  // skipped instead of failing this test.
+  // native face count. The tapered boss uses the exact loft fast path.
   // Use the page the CLI already opened, so a worktree can serve on another
   // port when 8765 is occupied; fall back to the documented port.
   const current = page.url();
@@ -39,8 +37,8 @@ async (page) => {
     {name: "cad_plate_holes", faces: 13},
     {name: "cad_mixed_boolean", faces: 10},
     {name: "cad_cross_holes_chamfer", faces: 29},
+    {name: "cad_tapered_boss", faces: 11},
   ];
-  const tapered = {name: "cad_tapered_boss", faces: 11, optionalMaxFaces: 200};
 
   async function convertOne(item, optional = false) {
     await page.evaluate(() => { window.meshMixLastResult = null; });
@@ -118,7 +116,6 @@ async (page) => {
   }
 
   for (const item of required) await convertOne(item);
-  await convertOne(tapered, true);
 
   if (unexpected.length) {
     throw new Error("Unexpected browser requests: " + unexpected.join(", "));
@@ -128,7 +125,6 @@ async (page) => {
     origin,
     models: results,
     required: required.map((item) => item.name),
-    optional: [tapered.name],
     requests: [...seen].sort(),
   };
   // Save the machine-readable browser summary next to the STEP files.

@@ -8,6 +8,7 @@ mod boxy;
 mod cone;
 mod cylinder;
 mod extrusion;
+mod loft;
 mod revolution;
 mod torus;
 
@@ -45,6 +46,7 @@ pub(crate) fn try_build(
         .or_else(|| torus::detect(mesh, tol))
         .or_else(|| extrusion::detect(mesh, tol))
         .or_else(|| revolution::detect(mesh, tol))
+        .or_else(|| loft::detect(mesh, tol))
 }
 
 /// The signed volume's share of the bounding box, if the box is not degenerate.
