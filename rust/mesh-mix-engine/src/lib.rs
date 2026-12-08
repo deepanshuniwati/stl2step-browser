@@ -282,7 +282,7 @@ pub fn convert_stl_bytes_with_progress_hint(
     timings.judge_ms = elapsed_ms(judge_start);
     let mut method = "cad";
     let mut fallback = None;
-    if !verdict.ok {
+    if !verdict.fit_ok {
         // The CAD result did not follow the mesh. Try the exact faceted
         // build before saving it; this is the native engine's other method
         // for a part whose surfaces could not be recognised. It has many

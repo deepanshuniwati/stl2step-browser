@@ -62,6 +62,11 @@ versus 0.495 on the cylinder) because the Rust pass does not yet port the
 native `_bend_continues` filter. It is below the 3.5 uncertainty limit on
 all cases above and did not change a verdict.
 
+A box with a 0.6 mm bump on one face makes both judges mark the result poor
+and name the same 100 mm² planar face at 0.60 mm off the mesh. The face
+report agrees on `kind`, `area`, `distance` and the number of far points
+(1,744 native / 1,723 Rust).
+
 ## Browser acceptance
 
 `web/tests/browser-judge.js` converts a block, a flanged bushing and the
@@ -75,7 +80,7 @@ at least 99% of the surface within twice the tolerance:
 `web/tests/browser-judge-wavy.js` converts the 50,820-triangle wavy wall:
 
 - 100% within 0.034 mm, largest gap 0.007 mm, `mesh_kind: clean`;
-- 105.9 s total, of which 9.2 s is the judge (native judge: 9.1 s);
+- 106–116 s total, of which 9.2–10.1 s is the judge (native judge: 9.1 s);
 - the STEP reads back in OCP as one valid solid with four faces and
   3,473.059533 mm³.
 
@@ -89,7 +94,10 @@ The conversion JSON now carries:
 
 ```json
 "judge": {
+  "fit_ok": true,
   "ok": true,
+  "face_poor": false,
+  "face_off": null,
   "tolerance": 0.016985,
   "within": 1.0,
   "within2": 1.0,
@@ -117,30 +125,52 @@ The conversion JSON now carries:
 faceted build replaced a failed CAD result. The UI appends `File checked:
 …% … mm` when the verdict passes and `Warning: …` when it does not.
 
+## Per-face faults
+
+`face_off` is ported for the faces the judge samples. A far point is let off
+only when its nearest mesh triangle is a chord of that face: all three mesh
+corners lie within 0.002 mm of the face's own surface. A 0.6 mm bump on a
+flat box face has corners off the face, so it is still a fault.
+
+`web/tests/make_face_fault.py` builds that fixture. On the plain box mesh the
+native and Rust judges both mark it poor and name the same 100 mm² planar
+top face at 0.60 mm off the mesh; `parity_judge.py` passes the face fields.
+The UI warns with the face words instead of saying `File checked`.
+
+## Two versions
+
+The browser's exact faceted build is the valid fallback: when it builds it
+follows the mesh by construction, so it passes the judge and replaces the
+failed CAD result. If it cannot be built there is no second STEP to offer.
+The native two-version selector is therefore not exposed; the report says
+`"method": "faceted"` and `"fallback": "faceted"` for that case.
+
 ## Limits
 
-- `face_off` / per-face fault attribution is not ported yet. A poor result
-  is reported as a whole, not by the face that stands off.
-- Two saved versions (closest and valid) are not exposed in the browser yet;
-  the browser keeps the first good candidate and only replaces a failed CAD
-  result with exact facets.
 - The first candidate is always CAD. The browser has no `Smooth` candidate
   yet; `preset`, `quality` and `tolerance` are not exposed in the UI.
-- Scan detection is unit-tested with a noisy sphere, but a full native scan
-  conversion was not run in this phase: `mm-convert` on the 382k-triangle
-  `scan_plate_noisy.stl` did not finish in 30 minutes, and was stopped. That
-  is a recognition-speed problem, not a judge result.
+- Scan classification is verified on a noisy sphere against the clean
+  sphere's STEP: both judges choose `mesh_kind: scan`, recheck, and pass,
+  with p99 0.1018 vs 0.0997 mm. A full 382k-triangle scan conversion is still
+  too slow: `mm-convert` on `scan_plate_noisy.stl` did not finish in 30
+  minutes and was stopped. That is recognition speed, not the judge.
 - The noise/deflection filters are close but not identical to native
   (`_bend_continues`, `designed_flats` and the full local deflection are
   simplified). The coarse-plate and wavy cases are within 0.003 mm at p99.
 - The 1M-box shortcut assumes every vertex is on the bounding box and every
   triangle is axial; a mesh failing either test takes the full judge.
+- The chord test uses the nearest mesh triangle and its three corners, not
+  the native test's box of all nearby chord triangles.
 
 ## Reproduce
 
 ```powershell
 cargo build --release --manifest-path rust/mesh-mix-engine/Cargo.toml
+python web/tests/make_face_fault.py
+python web/tests/make_noisy_scan.py tests/models/cad_sphere.stl output/playwright/scan-noisy-sphere.stl
 python web/tests/parity_judge.py `
+  output/playwright/box-primitive.stl output/playwright/face-fault.step `
+  output/playwright/scan-noisy-sphere.stl output/playwright/cad_sphere.step `
   output/playwright/wavy.stl output/playwright/rust-wavy.step `
   tests/models/cad_plate_holes_coarse.stl output/playwright/rust-cad_plate_holes_coarse.step
 

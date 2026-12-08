@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=21` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=23` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -221,7 +221,7 @@ On the same STL/STEP pairs the Rust and native judges agreed on `ok`,
 `within`, `within2`, `mesh_kind`, `certainty` and the recheck decision for the
 box, cylinder, 327k sphere, wavy revolution, stepped revolution, flanged
 bushing, plate and coarse plate. The Rust judge was 0.04–3.8 s against
-3.3–14.0 s native. The wavy wall takes 9.2 s to judge in the browser.
+3.3–14.0 s native. The wavy wall takes 9.2–10.1 s to judge in the browser.
 
 The browser status now says `File checked: …% of the surface is within … mm`
 or `Warning: …`. If the CAD verdict fails, the converter retries with
@@ -229,12 +229,16 @@ or `Warning: …`. If the CAD verdict fails, the converter retries with
 its verdict passes. The report carries `"method": "cad" | "faceted"` and
 `"fallback": "faceted" | null`.
 
-Limits: per-face fault attribution (`face_off`), the two-version choice and
-the Smooth candidate are not ported yet. The noise/deflection filters are
-close to native but not identical, and a full scan conversion was not run:
-`mm-convert` on the 382k-triangle noisy plate did not finish in 30 minutes.
-The 1,000,000-triangle block judge uses an exact-box check and costs about
-0.12 s; the browser block takes 5.4–6.0 s against 4.98 s before the judge.
+Per-face faults are now reported (`face_off`, `face_poor`, `face_words`).
+A 0.6 mm bump on a box face is named by the same 100 mm² planar top face in
+both judges. The exact faceted build is the valid fallback: when it builds it
+follows the mesh by construction, so a separate two-version selector is not
+needed. The noise/deflection filters are close to native but not identical.
+Scan classification is verified on a noisy sphere (both judges choose
+`scan`, recheck and pass); a full 382k-triangle scan conversion is still too
+slow and did not finish in 30 minutes. The 1,000,000-triangle block judge uses
+an exact-box check and costs about 0.12 s; the browser block takes 5.4–6.0 s
+against 4.98 s before the judge.
 
 ### Mesh repair
 
@@ -298,9 +302,9 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Sphere, 327,680 triangles + GPU hint | 1 solid, 1 sphere | valid; 2 × 2 × 2; 4.188790 mm³ | 0.925 s (137.9 s native without hint) |
 | 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 5.4–6.0 s (with judge) |
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.1 s (torus fast path) |
-| Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 105.9 s browser, 19.5 s + 9.1 s judge native |
+| Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 106–116 s browser, 19.5 s + 9.1 s judge native |
 
-The conversion Wasm module is about 9.40 MB (uncompressed, after linking the
+The conversion Wasm module is about 9.41 MB (uncompressed, after linking the
 prism/revolution builders and the judge) and is built from `ogeom` and its dependencies.
 The optional WebGPU preview module is about 0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
@@ -353,6 +357,9 @@ Generate the fixtures with Python 3.14 and native OCP:
 .\web\runtime\native\Scripts\python.exe web/tests/make_user_scale.py
 .\web\runtime\native\Scripts\python.exe web/tests/make_primitives.py
 .\web\runtime\native\Scripts\python.exe web/tests/make_extrusion_revolution.py
+.\web\runtime\native\Scripts\python.exe web/tests/make_face_fault.py
+.\web\runtime\native\Scripts\python.exe tests/make_models.py cad
+.\web\runtime\native\Scripts\python.exe web/tests/make_noisy_scan.py tests/models/cad_sphere.stl output/playwright/scan-noisy-sphere.stl
 ```
 
 With the static server running:
@@ -425,6 +432,8 @@ Independent native checks:
 .\web\runtime\native\Scripts\python.exe web/tests/verify_valid_solid.py output/playwright/browser-judge-block.step output/playwright/browser-judge-flanged-bushing.step output/playwright/browser-judge-cad_plate_holes_coarse.step output/playwright/browser-judge-wavy.step
 .\web\runtime\native\Scripts\python.exe web/tests/native_judge.py output/playwright/wavy.stl output/playwright/browser-judge-wavy.step
 .\web\runtime\native\Scripts\python.exe web/tests/parity_judge.py output/playwright/wavy.stl output/playwright/browser-judge-wavy.step tests/models/cad_plate_holes_coarse.stl output/playwright/rust-cad_plate_holes_coarse.step
+.\web\runtime\native\Scripts\python.exe web/tests/parity_judge.py output/playwright/box-primitive.stl output/playwright/face-fault.step
+.\web\runtime\native\Scripts\python.exe web/tests/parity_judge.py output/playwright/scan-noisy-sphere.stl output/playwright/cad_sphere.step
 ```
 
 Rust tests:
@@ -474,13 +483,14 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
 - **Feature recognition**: `ogeom` recognises general surfaces and sweeps, but
   not the desktop’s thread, screw, gear or design-intent rules.
 - **Fidelity/judge**: the two-way distance, normal, mesh-kind, certainty,
-  second-check and faceted-fallback gate are now in place (`PHASE3.md`).
-  Per-face fault attribution (`face_off`), the two-version choice and full
-  scan validation are still missing; the noise/deflection filters are close
-  to, but not identical to, the native ones.
-- **UI**: the WebGPU STL preview, stage progress and `File checked` verdict
-  are in place; there is no STEP preview, face colouring, or per-fault report
-  yet.
+  second-check, per-face fault and faceted-fallback gate are now in place
+  (`PHASE3.md`). The exact facets are the valid fallback, so there is no
+  separate two-version selector; the noise/deflection filters are close to,
+  but not identical to, the native ones. Scan classification is verified;
+  full scan conversion still needs a faster recognition path.
+- **UI**: the WebGPU STL preview, stage progress, `File checked` verdict and
+  face warning are in place; there is no STEP preview, face colouring, or
+  separate per-fault panel yet.
 - **Multi-body and 3MF projects**: `ogeom` can return a compound for disjoint
   pieces, but the UI and report are written for one solid.
 - **Large freeform meshes are single-threaded**: the 50,820-triangle wavy
@@ -490,9 +500,9 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
   larger deadline or a future coarse-proxy/decimation step.
 
 Extrusion and revolution fast paths are now in place for their verified
-classes. The next implementation steps are: per-face faults and the
-two-version choice, the Smooth candidate and preset/quality controls, the wavy
-mixed-slope revolution (the negative cone half-angle writer issue), faster
+classes. The next implementation steps are: the Smooth candidate and
+preset/quality controls, faster scan recognition, the wavy mixed-slope
+revolution (the negative cone half-angle writer issue), faster
 `MeshRegions::find` and per-face build for multi-feature/freeform meshes,
 OBJ/PLY/3MF input, and feature recognition. The coarse-proxy route was
 measured and rejected for now; see `PHASE2.md`. Mesh repair is in place for

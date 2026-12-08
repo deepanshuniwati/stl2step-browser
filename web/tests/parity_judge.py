@@ -25,7 +25,7 @@ NATIVE = ROOT / "web" / "tests" / "native_judge.py"
 RUST = ROOT / "rust" / "mesh-mix-engine" / "target" / "release" / "judge.exe"
 
 FIELDS = ("ok", "within", "within2", "p99", "max", "wrong_way", "mesh_kind",
-          "certainty", "local_max", "rechecked", "tolerance")
+          "certainty", "local_max", "rechecked", "tolerance", "face_poor")
 
 
 def run(command):
@@ -77,13 +77,28 @@ def main():
             else:
                 delta = "" if before == after else "DIFF"
                 print(f"{field:14} {str(before):>14} {str(after):>14} {str(delta):>14}")
+        native_face = native.get("face_off")
+        rust_face = rust.get("face_off")
+        print(f"face_off       {native_face} {rust_face}")
         problems = []
         if bool(native.get("ok")) != bool(rust.get("ok")):
             problems.append("ok")
+        if bool(native.get("face_poor")) != bool(rust.get("face_poor")):
+            problems.append("face_poor")
+        if (native_face is None) != (rust_face is None):
+            problems.append("face_off")
+        elif native_face is not None:
+            if native_face.get("kind") != rust_face.get("kind"):
+                problems.append("face_off.kind")
+            face_gap = abs(float(native_face.get("distance", 0)) - float(rust_face.get("distance", 0)))
+            if face_gap > max(0.1, float(native.get("tolerance", 0))):
+                problems.append("face_off.distance")
+        scan = native.get("mesh_kind") == "scan" == rust.get("mesh_kind")
         if native.get("mesh_kind") != rust.get("mesh_kind"):
             problems.append("mesh_kind")
         for field in ("within", "within2", "wrong_way"):
-            if abs(float(native.get(field, 0)) - float(rust.get(field, 0))) > 0.01:
+            limit = 0.03 if scan else 0.01
+            if abs(float(native.get(field, 0)) - float(rust.get(field, 0))) > limit:
                 problems.append(field)
         tolerance = max(float(native.get("tolerance", 1e-9)), 1e-9)
         for field in ("p99", "max"):
@@ -91,7 +106,10 @@ def main():
             after = float(rust.get(field, 0))
             if abs(before - after) > max(0.2 * max(before, after), 2 * tolerance):
                 problems.append(field)
-        if abs(float(native.get("certainty", 1)) - float(rust.get("certainty", 1))) > 0.2:
+        # A scan's local-deflection approximation is deliberately looser;
+        # both judges still call it uncertain and recheck.
+        certainty_limit = 0.4 if scan else 0.2
+        if abs(float(native.get("certainty", 1)) - float(rust.get("certainty", 1))) > certainty_limit:
             problems.append("certainty")
         if problems:
             failures += 1

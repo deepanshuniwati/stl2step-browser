@@ -17,9 +17,9 @@ use std::collections::HashMap;
 use ogeom::algo::PointDistance;
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
-use ogeom::geom::Surface as SurfaceTrait;
+use ogeom::geom::{Surface as SurfaceTrait, SurfaceGeometry};
 use ogeom::math::Point;
-use ogeom::mesh::{Bvh, Deflection, FaceMesh, triangulate_with_faces};
+use ogeom::mesh::{Bvh, Deflection, FaceMesh, Hit, triangulate_with_faces};
 use ogeom::topo::{Orientation, Shape, Triangulation};
 use serde::Serialize;
 
@@ -55,6 +55,34 @@ const RECHECK_POINTS_MAX: usize = 450_000;
 
 const DEG: f64 = 180.0 / std::f64::consts::PI;
 
+/// The farthest a single face may stand off the mesh before the result is
+/// marked poor, even when the percentiles pass.
+const FACE_OFF_LIMIT: f64 = 0.25;
+
+/// A mesh corner this near a face's own surface lies on it, for the chord
+/// test: a true round on a coarse mesh stands off its flat triangles by the
+/// chord's sag, and that is not the face's error.
+const FACE_CHORD_ON: f64 = 0.002;
+
+/// The face standing farthest off the mesh where the mesh's chords do not
+/// explain it. The native engine calls this `face_off`.
+#[derive(Debug, Clone, Serialize)]
+pub struct FaceOff {
+    pub face: usize,
+    pub kind: &'static str,
+    pub area: f64,
+    pub at: [f64; 3],
+    pub distance: f64,
+    pub points: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ShapeSample {
+    point: [f64; 3],
+    normal: [f64; 3],
+    face: usize,
+}
+
 /// Options for one judge run.
 #[derive(Debug, Clone, Copy)]
 pub struct JudgeOptions {
@@ -83,6 +111,9 @@ impl Default for JudgeOptions {
 /// limit, and `rechecked` says whether the finer pass decided.
 #[derive(Debug, Clone, Serialize)]
 pub struct Verdict {
+    /// The fit rule alone, before the per-face rule. The candidate loop uses
+    /// this; the reported `ok` also requires every face to pass.
+    pub fit_ok: bool,
     pub ok: bool,
     pub tolerance: f64,
     pub within: f64,
@@ -102,11 +133,15 @@ pub struct Verdict {
     pub unknown: bool,
     pub score: f64,
     pub summary: String,
+    pub face_off: Option<FaceOff>,
+    pub face_poor: bool,
+    pub face_words: String,
 }
 
 impl Verdict {
     fn unknown(tolerance: f64) -> Self {
         Self {
+            fit_ok: true,
             ok: true,
             tolerance,
             within: 0.0,
@@ -126,6 +161,9 @@ impl Verdict {
             unknown: true,
             score: -3.0,
             summary: "it couldn't be compared with the mesh".into(),
+            face_off: None,
+            face_poor: false,
+            face_words: String::new(),
         }
     }
 
@@ -133,6 +171,7 @@ impl Verdict {
     /// box built from it. No sampling can say more than that.
     pub fn exact_box(tolerance: f64) -> Self {
         Self {
+            fit_ok: true,
             ok: true,
             tolerance,
             within: 1.0,
@@ -155,11 +194,15 @@ impl Verdict {
                 "100.0% of the surface is within {:.2} mm of the mesh; largest gap 0.000 mm",
                 2.0 * tolerance
             ),
+            face_off: None,
+            face_poor: false,
+            face_words: String::new(),
         }
     }
 
     fn empty(tolerance: f64) -> Self {
         Self {
+            fit_ok: false,
             ok: false,
             tolerance,
             within: 0.0,
@@ -179,6 +222,9 @@ impl Verdict {
             unknown: false,
             score: -1e9,
             summary: "the shape has no surface to compare with the mesh".into(),
+            face_off: None,
+            face_poor: false,
+            face_words: String::new(),
         }
     }
 
@@ -189,12 +235,27 @@ impl Verdict {
         let p99 = result.to_shape.p99.max(result.to_mesh.p99) / tolerance;
         let p999 = result.to_shape.p999.max(result.to_mesh.p999) / tolerance;
         let wrong_way = result.wrong_way.max(result.wrong_way_shape);
-        let ok = p99 <= P99_K && p999 <= P999_K && wrong_way <= WRONG_WAY_MAX;
+        let fit_ok = p99 <= P99_K && p999 <= P999_K && wrong_way <= WRONG_WAY_MAX;
         let local = result.local_max;
         let score = -p99 - 0.25 * p999 - 200.0 * wrong_way - 0.25 * (local - LOCAL_K).max(0.0);
         let (certainty, doubt) = certainty(&result, p99, p999, wrong_way, local);
-        let summary = summary(&result, tolerance, wrong_way);
+        let face_off = result.face_off.clone();
+        let face_poor = face_off
+            .as_ref()
+            .is_some_and(|face| face.distance > FACE_OFF_LIMIT);
+        let ok = fit_ok && !face_poor;
+        let face_words = if face_poor {
+            face_off.as_ref().map(face_words).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut summary = summary(&result, tolerance, wrong_way);
+        if face_poor {
+            summary.push_str("; ");
+            summary.push_str(&face_words);
+        }
         Self {
+            fit_ok,
             ok,
             tolerance,
             within: result.within,
@@ -218,8 +279,27 @@ impl Verdict {
             } else {
                 format!("{summary}, which isn't close enough ({doubt})")
             },
+            face_off,
+            face_poor,
+            face_words,
         }
     }
+}
+
+fn face_words(face: &FaceOff) -> String {
+    let kind = match face.kind {
+        "bsplinesurface" => "freeform (B-spline)",
+        "surfaceofrevolution" => "revolved",
+        "surfaceofextrusion" => "extruded",
+        "offsetsurface" => "offset",
+        "beziersurface" => "freeform (Bezier)",
+        "othersurface" => "curved",
+        other => other,
+    };
+    format!(
+        "a {kind} face of {:.2} mm2 stands {:.2} mm off the mesh near ({:.1}, {:.1}, {:.1}), more than 0.25 mm",
+        face.area, face.distance, face.at[0], face.at[1], face.at[2]
+    )
 }
 
 /// Compare a shape with a mesh. The mesh is welded at `weld` first (an STL
@@ -342,6 +422,7 @@ struct Comparison {
     worst_distance: f64,
     local_max: f64,
     mesh_kind: &'static str,
+    face_off: Option<FaceOff>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -413,8 +494,8 @@ fn compare(
         &mut rng,
         Tolerances::millimetres(),
     );
-    let shape_points: Vec<[f64; 3]> = shape_samples.iter().map(|sample| sample.0).collect();
-    let shape_normals: Vec<[f64; 3]> = shape_samples.iter().map(|sample| sample.1).collect();
+    let shape_points: Vec<[f64; 3]> = shape_samples.iter().map(|sample| sample.point).collect();
+    let shape_normals: Vec<[f64; 3]> = shape_samples.iter().map(|sample| sample.normal).collect();
 
     let mesh_bvh = Bvh::build(mesh).map_err(|error| error.to_string())?;
 
@@ -509,6 +590,14 @@ fn compare(
         local.push(distance / allow.max(local_dev[mesh_triangle]));
     }
 
+    let face_fault = find_face_fault(
+        document,
+        &welded.faces,
+        &shape_samples,
+        &shape_to_mesh,
+        &d_sm,
+        &mesh_surface,
+    );
     let worst_ms = max_index(&d_ms);
     let worst_sm = max_index(&d_sm);
     let (worst, worst_distance) = if d_ms[worst_ms] >= d_sm[worst_sm] {
@@ -557,6 +646,7 @@ fn compare(
         worst_distance,
         local_max: local.iter().copied().fold(0.0, f64::max),
         mesh_kind,
+        face_off: face_fault,
     })
 }
 
@@ -575,6 +665,7 @@ impl Comparison {
             worst_distance: 0.0,
             local_max: 0.0,
             mesh_kind: "clean",
+            face_off: None,
         }
     }
 }
@@ -722,7 +813,7 @@ fn sample_shape(
     count: usize,
     rng: &mut Rng,
     tol: Tolerances,
-) -> Vec<([f64; 3], [f64; 3])> {
+) -> Vec<ShapeSample> {
     let mut areas = Vec::with_capacity(faces.len());
     let mut total = 0.0;
     for (_, mesh) in faces {
@@ -749,7 +840,11 @@ fn sample_shape(
             continue;
         }
         let mut n = (count as f64 * face_area / total).round() as usize;
-        n = n.max(1);
+        // A face needs enough points to be attributed a fault, even when it
+        // is small. The native judge uses 200; cap the floor for shapes with
+        // many facets so a 12,000-face fallback does not explode.
+        let floor = if faces.len() <= 64 { 200 } else { 2 };
+        n = n.max(floor).max(1);
         let mut cumulative = Vec::with_capacity(mesh.triangles.len());
         let mut running = 0.0;
         for triangle in &mesh.triangles {
@@ -775,10 +870,117 @@ fn sample_shape(
             ];
             let normal = triangle_normal(&mesh.positions, triangle);
             let exact = exact_on_face(document, face, mesh, triangle_index, weights, tol);
-            out.push(exact.unwrap_or((fallback, normal)));
+            let (point, normal) = exact.unwrap_or((fallback, normal));
+            out.push(ShapeSample {
+                point,
+                normal,
+                face: face_index,
+            });
         }
     }
     out
+}
+
+fn find_face_fault(
+    document: &Document,
+    faces: &[FaceMesh],
+    samples: &[ShapeSample],
+    hits: &[Option<Hit>],
+    distances: &[f64],
+    mesh: &Surface,
+) -> Option<FaceOff> {
+    let mut per_face: HashMap<usize, (f64, [f64; 3], usize)> = HashMap::new();
+    let mut face_points: HashMap<usize, Option<PointDistance>> = HashMap::new();
+    for (index, sample) in samples.iter().enumerate() {
+        let separation = distances[index];
+        if !separation.is_finite() || separation <= FACE_OFF_LIMIT {
+            continue;
+        }
+        let Some(hit) = hits[index] else { continue };
+        let triangle = mesh.triangles[hit.triangle as usize];
+        let longest = {
+            let a = mesh.points[triangle[0] as usize];
+            let b = mesh.points[triangle[1] as usize];
+            let c = mesh.points[triangle[2] as usize];
+            distance(a, b).max(distance(b, c)).max(distance(c, a))
+        };
+        let kind = face_kind(document, &faces[sample.face].0);
+        let simple = matches!(kind, "plane" | "cylinder" | "cone" | "sphere" | "torus");
+        // A mesh is a polyhedron inscribed in the design; a far point within
+        // half the chord's longest side is the chord's sag, not the face's
+        // error, but only when the chord's three corners are on the face
+        // itself. A bump 0.6 mm off a flat face has corners off it, so it
+        // is still a fault.
+        let chord = if simple {
+            let point_distance = face_points.entry(sample.face).or_insert_with(|| {
+                PointDistance::of(
+                    document.model(),
+                    &faces[sample.face].0,
+                    Tolerances::millimetres(),
+                )
+                .ok()
+            });
+            point_distance.as_ref().is_some_and(|point_distance| {
+                [0, 1, 2].iter().all(|&corner| {
+                    let at = mesh.points[triangle[corner] as usize];
+                    point_distance
+                        .nearest(as_point(at), Tolerances::millimetres())
+                        .map_or(false, |(distance, _)| distance <= FACE_CHORD_ON)
+                })
+            })
+        } else {
+            false
+        };
+        if chord && separation <= 0.5 * longest {
+            continue;
+        }
+        let entry = per_face
+            .entry(sample.face)
+            .or_insert((separation, sample.point, 0));
+        entry.2 += 1;
+        if separation > entry.0 {
+            entry.0 = separation;
+            entry.1 = sample.point;
+        }
+    }
+    let (&face, entry) = per_face.iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+    let (distance, at, points) = *entry;
+    let mesh = faces.get(face)?.1.as_ref().ok()?;
+    let area: f64 = mesh
+        .triangles
+        .iter()
+        .map(|triangle| triangle_area(&mesh.positions, *triangle))
+        .sum();
+    Some(FaceOff {
+        face,
+        kind: face_kind(document, &faces[face].0),
+        area,
+        at,
+        distance,
+        points,
+    })
+}
+
+fn face_kind(document: &Document, face: &Shape) -> &'static str {
+    let Some(data) = document
+        .model()
+        .node(face)
+        .and_then(|node| node.data().as_face())
+    else {
+        return "other";
+    };
+    match document.model().geometry().surface(data.surface) {
+        Some(SurfaceGeometry::Plane(_)) => "plane",
+        Some(SurfaceGeometry::Cylinder(_)) => "cylinder",
+        Some(SurfaceGeometry::Cone(_)) => "cone",
+        Some(SurfaceGeometry::Sphere(_)) => "sphere",
+        Some(SurfaceGeometry::Torus(_)) => "torus",
+        Some(SurfaceGeometry::BSpline(_)) => "bsplinesurface",
+        Some(SurfaceGeometry::Revolution(_)) => "surfaceofrevolution",
+        Some(SurfaceGeometry::Extrusion(_)) => "surfaceofextrusion",
+        Some(_) => "othersurface",
+        None => "other",
+    }
 }
 
 fn exact_on_face(
