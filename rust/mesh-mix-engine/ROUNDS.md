@@ -1,11 +1,13 @@
 # Phase 4 rounds: why filleted CAD meshes stay planar
 
-Status: **no-go for shipping an option-only fix or the prototype patch merge**.
-The native 44-face result for `cad_bracket_fillets` is reproduced by a
-public-API prototype, but only inside a narrow `coplanar_distance` window and
-with a manual region merge order. The safe fix belongs in `ogeom-recon`; the
-proposal is at the end. Measurements and the prototype are kept here so the
-kernel change can be checked against them.
+Status: **the option-only fix is a no-go; the production blend candidate
+now ships the bracket at 44 faces.** `src/shapes/blend.rs` uses the public
+region-union + patch path at `diagonal * 4.7e-5`, accepts only a closed solid
+within 0.05% of the mesh volume, and lets the judge choose it. That closes
+the bracket and reduces the tube from 941 to 45 faces. The deeper
+`ogeom-recon` changes below remain the clean general fix for fillet networks;
+the measurements and prototype are kept so the kernel change can be checked
+against them.
 
 The experiment binary is `src/bin/rounds_probe.rs`; every number below is
 reproducible from it, from the OCP scripts in `web/tests`, and from

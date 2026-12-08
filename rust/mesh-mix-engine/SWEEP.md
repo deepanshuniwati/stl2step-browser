@@ -10,6 +10,11 @@ Date: 2026-12-08. Worktree: `phase4-sweep`. Probe: `src/bin/sweep_probe.rs`
 | `cad_tube_fillet` | **Yes**, with public `fillet_faces` plus an assembly of the base solid | 13 faces, 9728.297 mm³, both judges pass, OCP reads 9728.298 mm³, 0.70 s geometry | **GO** |
 | `cad_cam_fillet` | **No**, the closed swept fillet face has no valid public-API/STEP form yet | A 35-face horizontal-section loft (not a true swept fillet) is 7559.01 mm³, both judges pass, OCP reads 7558.74 mm³, 13.8 s | **Approximate GO**; exact surface needs a kernel feature |
 
+Postscript: the production blend candidate in `src/shapes/blend.rs` now
+reduces the tube from 941 to **45 faces** (16 plane, 25 torus, 4 cylinder),
+9,728.02 mm3, judge and OCP pass; it is not the native 16-face feature model.
+The 13-face construction below is the target for the generic detector.
+
 The tube is a clean win: 13 faces against the native 16 (and the current
 Rust conversion's 941), volume within 0.007% of native, both judges and OCP
 agree. The cam can be reduced from 3,779 faces to 35 by a loft, and it
