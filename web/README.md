@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=19` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=21` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -66,11 +66,15 @@ hosted URL still shows the message, that host is serving an older commit.
    - recognises cylinders, cones, spheres and tori;
    - rebuilds extrusions and surfaces of revolution;
    - fits B-spline patches where no analytic surface fits.
-4. Writes STEP, reads it back with the same kernel, and requires at least one
+4. Compares the result with the mesh both ways, checks its surface directions,
+   classifies the mesh (clean, coarse or scan), and runs a finer second check
+   when the first verdict is close to a limit. If the CAD result fails, it
+   tries the exact faceted build.
+5. Writes STEP, reads it back with the same kernel, and requires at least one
    solid.
-5. Returns the STEP bytes and a JSON report with face counts by surface type,
-   spans, volume and repair/recognition statistics.
-6. Runs in a Web Worker under a page-side deadline. The page can terminate a
+6. Returns the STEP bytes and a JSON report with face counts by surface type,
+   spans, volume, the judge verdict and repair/recognition statistics.
+7. Runs in a Web Worker under a page-side deadline. The page can terminate a
    stuck conversion and keeps a healthy worker for the next file.
 
 Supported browser input: one STL shell up to 1,000,000 triangles / 50 MB.
@@ -150,7 +154,8 @@ STEP-writer issue is fixed or the profile is split into positive-angle pieces.
 A 400,000-triangle cylinder takes the exact cylinder path in **0.62 s native**
 instead of general recognition. The current 1,000,000-triangle block still
 takes the general path; the added primitive checks cost about 0.4–0.6 s there
-thanks to the bounding-box fill gate.
+thanks to the bounding-box fill gate. Its exact-box judge shortcut costs about
+0.12 s, and the browser total is 5.98 s.
 
 ### Phase 0 profiling
 
@@ -198,6 +203,38 @@ Result: **no-go for production** with the current public kernel APIs.
 The prototype binary is retained for future kernel work. Production should
 target the existing region finder/build path, or add the kernel APIs listed in
 `PHASE2.md`, rather than wiring this proxy into the converter.
+
+### Phase 3 native-quality judge
+
+The Rust engine now ports the native `fidelity.judge`. The full report is in
+[`rust/mesh-mix-engine/PHASE3.md`](../rust/mesh-mix-engine/PHASE3.md).
+
+Every conversion is sampled both ways against the mesh. Shape points are
+evaluated on the face's own `(u, v)` surface, not on the chordal triangles, so
+a coarse revolution profile cannot hide a gap. A mesh point over the limit is
+measured again on the trimmed faces with `ogeom::algo::PointDistance`. The
+judge reports `within`, `within2`, `p99`, `max`, `wrong_way`, `mesh_kind`,
+`certainty`, `local_max` and `rechecked`; when certainty is low it repeats on
+a finer shape with three times the points.
+
+On the same STL/STEP pairs the Rust and native judges agreed on `ok`,
+`within`, `within2`, `mesh_kind`, `certainty` and the recheck decision for the
+box, cylinder, 327k sphere, wavy revolution, stepped revolution, flanged
+bushing, plate and coarse plate. The Rust judge was 0.04–3.8 s against
+3.3–14.0 s native. The wavy wall takes 9.2 s to judge in the browser.
+
+The browser status now says `File checked: …% of the surface is within … mm`
+or `Warning: …`. If the CAD verdict fails, the converter retries with
+`recognize:false`, the mesh's exact faceted surface, and keeps it only when
+its verdict passes. The report carries `"method": "cad" | "faceted"` and
+`"fallback": "faceted" | null`.
+
+Limits: per-face fault attribution (`face_off`), the two-version choice and
+the Smooth candidate are not ported yet. The noise/deflection filters are
+close to native but not identical, and a full scan conversion was not run:
+`mm-convert` on the 382k-triangle noisy plate did not finish in 30 minutes.
+The 1,000,000-triangle block judge uses an exact-box check and costs about
+0.12 s; the browser block takes 5.98 s against 4.98 s before the judge.
 
 ### Mesh repair
 
@@ -259,12 +296,12 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 22,050 triangles | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928093 mm³ | 0.32 s (torus fast path) |
 | Sphere, 5,618 triangles | 1 solid, 1 sphere | valid; 20 × 20 × 20; 4,188.790205 mm³ | 0.06 s (sphere hint) |
 | Sphere, 327,680 triangles + GPU hint | 1 solid, 1 sphere | valid; 2 × 2 × 2; 4.188790 mm³ | 0.925 s (137.9 s native without hint) |
-| 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 4.98 s |
+| 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 5.98 s (with judge) |
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.1 s (torus fast path) |
-| Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 97.1 s browser, 19 s native |
+| Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 105.9 s browser, 19.5 s + 9.1 s judge native |
 
-The conversion Wasm module is about 9.31 MB (uncompressed, after linking the
-prism/revolution builders) and is built from `ogeom` and its dependencies.
+The conversion Wasm module is about 9.40 MB (uncompressed, after linking the
+prism/revolution builders and the judge) and is built from `ogeom` and its dependencies.
 The optional WebGPU preview module is about 0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
 ### Large files and stage timings
@@ -281,7 +318,7 @@ Measured on the freeform wavy wall:
 |---|---:|---:|---:|---:|---:|---:|
 | 50,820 triangles, native | 0.03 s | 19.5 s | 0.39 s | 0.002 s | 0.05 s | 20.0 s |
 | 152,460 triangles, browser | 0.13 s | 160.1 s | 3.5 s | 0.01 s | 0.21 s | 164.6 s |
-| 1,000,000-triangle block, native | 0.48 s | 2.33 s | 0.001 s | 0.0003 s | 0.002 s | 3.34 s |
+| 1,000,000-triangle block, native | 0.51 s | 2.57 s | 0.001 s | 0.0003 s | 0.002 s | 3.44 s (0.12 s judge) |
 | 327,680-triangle sphere, browser + GPU hint | 0.28 s | 0.047 s | 0.004 s | 0.003 s | 0.023 s | 0.36 s |
 
 Recognition (`ogeom::algo::solid_from_mesh`) is the dominant cost on freeform
@@ -327,6 +364,8 @@ npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust r
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-sphere.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-primitives.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-sweeps.js
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-judge.js
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-judge-wavy.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-fallback.js
 ```
 
@@ -344,6 +383,10 @@ The acceptance tests are:
   rotated; each must report its exact `fast_path` and produce a solid.
 - `browser-sweeps.js` — L-shaped extrusion and stepped revolution, axis-aligned
   and rotated; each must report its exact `fast_path` and produce a solid.
+- `browser-judge.js` — block, flanged bushing and coarse plate must pass the
+  judge, report the expected `mesh_kind`, and show `File checked`.
+- `browser-judge-wavy.js` — the 50,820-triangle wavy wall must pass the judge
+  and stay within the stated tolerance.
 - `browser-gpu-fallback.js` — hides the GPU preview and still converts when
   `navigator.gpu` is unavailable.
 - `browser-repair.js` — open, duplicate, degenerate, shattered, fin,
@@ -379,6 +422,9 @@ Independent native checks:
 .\web\runtime\native\Scripts\python.exe web/tests/verify_sweeps.py output/playwright/browser-revolution-stepped.step revolution
 .\web\runtime\native\Scripts\python.exe web/tests/verify_rust_shapes.py output/playwright/browser-torus-2560.step torus
 .\web\runtime\native\Scripts\python.exe web/tests/verify_valid_solid.py output/playwright/browser-tjunction.step output/playwright/browser-fin.step
+.\web\runtime\native\Scripts\python.exe web/tests/verify_valid_solid.py output/playwright/browser-judge-block.step output/playwright/browser-judge-flanged-bushing.step output/playwright/browser-judge-cad_plate_holes_coarse.step output/playwright/browser-judge-wavy.step
+.\web\runtime\native\Scripts\python.exe web/tests/native_judge.py output/playwright/wavy.stl output/playwright/browser-judge-wavy.step
+.\web\runtime\native\Scripts\python.exe web/tests/parity_judge.py output/playwright/wavy.stl output/playwright/browser-judge-wavy.step tests/models/cad_plate_holes_coarse.stl output/playwright/rust-cad_plate_holes_coarse.step
 ```
 
 Rust tests:
@@ -427,27 +473,30 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
   `ogeom` fits B-spline patches, but not the desktop’s Instant Meshes path.
 - **Feature recognition**: `ogeom` recognises general surfaces and sweeps, but
   not the desktop’s thread, screw, gear or design-intent rules.
-- **Fidelity/judge**: the Rust engine checks validity, STEP read-back, face
-  types and volume. It does not yet reproduce the desktop’s two-way distance,
-  normal and mesh-kind verdict, certainty, second check or two-version
-  fallback.
-- **UI**: the WebGPU STL preview and stage progress are in place; there is no
-  STEP preview, face colouring, or full per-fault report yet.
+- **Fidelity/judge**: the two-way distance, normal, mesh-kind, certainty,
+  second-check and faceted-fallback gate are now in place (`PHASE3.md`).
+  Per-face fault attribution (`face_off`), the two-version choice and full
+  scan validation are still missing; the noise/deflection filters are close
+  to, but not identical to, the native ones.
+- **UI**: the WebGPU STL preview, stage progress and `File checked` verdict
+  are in place; there is no STEP preview, face colouring, or per-fault report
+  yet.
 - **Multi-body and 3MF projects**: `ogeom` can return a compound for disjoint
   pieces, but the UI and report are written for one solid.
 - **Large freeform meshes are single-threaded**: the 50,820-triangle wavy
-  wall took 94 s in the browser (19 s natively). Single sphere, box, cylinder,
-  cone and torus meshes now bypass general recognition; multi-feature CAD
-  parts and freeform scans still need a larger deadline or a future
-  coarse-proxy/decimation step.
+  wall took 106 s in the browser (19 s recognition + 9 s judge natively).
+  Single sphere, box, cylinder, cone and torus meshes now bypass general
+  recognition; multi-feature CAD parts and freeform scans still need a
+  larger deadline or a future coarse-proxy/decimation step.
 
 Extrusion and revolution fast paths are now in place for their verified
-classes. The next implementation steps are: the wavy mixed-slope revolution
-(the negative cone half-angle writer issue), faster `MeshRegions::find` and
-per-face build for multi-feature/freeform meshes, an explicit fast faceted
-mode, OBJ/PLY/3MF input, fidelity/judge parity, Smooth, and feature
-recognition. The coarse-proxy route was measured and rejected for now; see
-`PHASE2.md`. Mesh repair is in place for the common local defects.
+classes. The next implementation steps are: per-face faults and the
+two-version choice, the Smooth candidate and preset/quality controls, the wavy
+mixed-slope revolution (the negative cone half-angle writer issue), faster
+`MeshRegions::find` and per-face build for multi-feature/freeform meshes,
+OBJ/PLY/3MF input, and feature recognition. The coarse-proxy route was
+measured and rejected for now; see `PHASE2.md`. Mesh repair is in place for
+the common local defects.
 
 ## License
 

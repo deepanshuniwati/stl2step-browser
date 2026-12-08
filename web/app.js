@@ -1,4 +1,4 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=19";
+import {setupGpuPreview} from "./gpu-preview.js?v=21";
 
 const picker = document.querySelector("#stl");
 const convertButton = document.querySelector("#convert");
@@ -112,9 +112,23 @@ function repairSummary(report) {
   return parts.length ? ` Repaired: ${parts.join(", ")}.` : "";
 }
 
+function judgeSummary(report) {
+  const judge = report.judge;
+  if (!judge) return "";
+  const fallback = report.fallback === "faceted" ? " Exact facets were used." : "";
+  if (judge.ok) {
+    const within = (100 * (judge.within2 ?? 0)).toFixed(1);
+    const limit = (2 * (judge.tolerance ?? 0)).toPrecision(2);
+    const again = judge.rechecked ? " A second, finer check confirmed it." : "";
+    return ` File checked: ${within}% of the surface is within ${limit} mm of the mesh.${again}${fallback}`;
+  }
+  return ` Warning: ${judge.summary || "the result does not follow the mesh closely enough."}${fallback}`;
+}
+
 function showRustResult(data) {
   const report = JSON.parse(data.report);
   const good = report.closed === true && report.step_solids === 1;
+  const checked = report.judge?.ok !== false;
   const summary = good
     ? `Verified one solid with ${faceSummary(report)}`
     : `The Rust engine exported a STEP with warnings: ${faceSummary(report)}`;
@@ -124,7 +138,7 @@ function showRustResult(data) {
       : ` · exact ${report.fast_path} fast path`)
     : "";
   setStatus(`${summary}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³${hintNote}.` +
-    repairSummary(report), !good);
+    repairSummary(report) + judgeSummary(report), !good || !checked);
   offerDownload([data.step]);
   window.meshMixLastResult = {mode: "rust", report, step: data.step};
 }
@@ -152,7 +166,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=19");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=21");
   rustEngine ??= takeIdleEngine();
   try {
     const timeout = rustTimeout(bytes);

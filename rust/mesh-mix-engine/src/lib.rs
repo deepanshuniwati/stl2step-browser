@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! Browser-native STL to STEP engine.
 //!
 //! The geometry kernel is `ogeom`, a pure-Rust B-rep kernel. Its
@@ -5,9 +7,11 @@
 //! sweeps and fitted B-spline patches, which is the reverse-engineering step
 //! the desktop Python engine performs.
 
+pub mod fidelity;
 mod repair;
 mod shapes;
 
+use fidelity::{JudgeOptions, Verdict, box_like, judge};
 use ogeom::algo::{
     MeshSolid, MeshSolidOptions, MeshSolidReport, make_sphere, solid_from_mesh, volume_properties,
 };
@@ -27,6 +31,8 @@ struct Timings {
     recognize_ms: f64,
     repair_ms: f64,
     volume_ms: f64,
+    judge_ms: f64,
+    fallback_ms: f64,
     faces_ms: f64,
     write_ms: f64,
     readback_ms: f64,
@@ -204,11 +210,9 @@ pub fn convert_stl_bytes_with_progress_hint(
             hinted = Some((document, out));
         }
     }
-    let shape_hint = fast_path == Some("sphere");
-
     // Fast path first. Only a shape that is open or cannot be recognised is
     // handed to the repair pipeline.
-    let (mut document, out) = if let Some(pair) = hinted {
+    let (mut document, mut out) = if let Some(pair) = hinted {
         pair
     } else {
         progress("recognising surfaces");
@@ -253,7 +257,63 @@ pub fn convert_stl_bytes_with_progress_hint(
             }
         }
     };
-    let out = out;
+
+    progress("checking result against the mesh");
+    let judge_start = Instant::now();
+    let judge_tolerance = 5e-4 * diagonal(&mesh) * 0.98;
+    let dense_box = out.report.faces == 6 && box_like(&mesh, judge_tolerance);
+    let judge_options = JudgeOptions {
+        clean: dense_box,
+        points: dense_box.then_some(30_000),
+        recheck: !dense_box,
+    };
+    let mut verdict = if dense_box {
+        Verdict::exact_box(judge_tolerance)
+    } else {
+        judge(
+            &document,
+            &out.shape,
+            &mesh,
+            judge_tolerance,
+            weld,
+            judge_options,
+        )
+    };
+    timings.judge_ms = elapsed_ms(judge_start);
+    let mut method = "cad";
+    let mut fallback = None;
+    if !verdict.ok {
+        // The CAD result did not follow the mesh. Try the exact faceted
+        // build before saving it; this is the native engine's other method
+        // for a part whose surfaces could not be recognised. It has many
+        // more faces, but it is the mesh's own surface.
+        progress("trying exact facets");
+        let fallback_start = Instant::now();
+        let mut faceted = options;
+        faceted.recognize = false;
+        faceted.sweeps = false;
+        faceted.patches = false;
+        if let Ok((faceted_document, faceted_solid)) = build_document(&mesh, &faceted, tol) {
+            let second = judge(
+                &faceted_document,
+                &faceted_solid.shape,
+                &mesh,
+                judge_tolerance,
+                weld,
+                judge_options,
+            );
+            if second.ok {
+                document = faceted_document;
+                out = faceted_solid;
+                verdict = second;
+                method = "faceted";
+                fallback = Some("faceted");
+                fast_path = None;
+            }
+        }
+        timings.fallback_ms = elapsed_ms(fallback_start);
+    }
+    let shape_hint = fast_path == Some("sphere");
 
     progress("measuring volume");
     let stage = Instant::now();
@@ -348,6 +408,9 @@ pub fn convert_stl_bytes_with_progress_hint(
         "triangles": original_triangles,
         "repaired_triangles": mesh.triangles.len(),
         "repair": repair_report,
+        "judge": verdict,
+        "method": method,
+        "fallback": fallback,
         "shape_hint": shape_hint,
         "fast_path": fast_path,
         "faces": out.report.faces,
@@ -378,6 +441,8 @@ pub fn convert_stl_bytes_with_progress_hint(
             "recognize_ms": timings.recognize_ms,
             "repair_ms": timings.repair_ms,
             "volume_ms": timings.volume_ms,
+            "judge_ms": timings.judge_ms,
+            "fallback_ms": timings.fallback_ms,
             "faces_ms": timings.faces_ms,
             "write_ms": timings.write_ms,
             "readback_ms": timings.readback_ms,
