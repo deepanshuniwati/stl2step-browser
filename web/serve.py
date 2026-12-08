@@ -18,7 +18,7 @@ JOB_TIMEOUT = 30 * 60
 PUBLIC_FILES = {
     "LICENSE", "NOTICE.md", "THIRD_PARTY_NOTICES.md", "web", "web/index.html",
     "web/app.js", "web/style.css", "web/rust-engine.js", "web/rust-worker.js",
-    "web/samples/block.stl",
+    "web/gpu-preview.js", "web/samples/block.stl",
 }
 DESKTOP_JOB = Lock()
 
@@ -80,7 +80,8 @@ class Handler(SimpleHTTPRequestHandler):
             if (rel.as_posix() in PUBLIC_FILES
                     or (parent in ("engine/mmm", "engine/mms2c") and rel.suffix == ".py")
                     or (parent == "web/runtime" and rel.suffix in (".mjs", ".wasm", ".zip", ".json", ".whl"))
-                    or (parent == "web/rust-engine" and rel.suffix in (".js", ".wasm", ".d.ts"))):
+                    or (parent == "web/rust-engine" and rel.suffix in (".js", ".wasm", ".d.ts"))
+                    or (parent == "web/gpu-engine" and rel.suffix in (".js", ".wasm", ".d.ts"))):
                 return super().send_head()
         self.send_error(HTTPStatus.NOT_FOUND)
         return None
