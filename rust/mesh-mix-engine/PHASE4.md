@@ -17,7 +17,7 @@ Browser: `mm-convert` release binary on the same STL. Times are wall clock.
 | `cad_cam_fillet` | 82 | 289.2 s | 3,779 | 21.3 s | pass |
 | `cad_tube_fillet` | 16 | 190.1 s | 941 | 35.5 s | pass |
 | `cad_tapered_boss` | 11 | 149.2 s | 2,656 | 1.1 s | pass |
-| `cad_enclosure_shell` | 52 | 17.1 s | 57 | 1.0 s | **fail** |
+| `cad_enclosure_shell` | 52 | 17.1 s | 57 → **52** | 1.0 s → 4.5 s | **fail → pass** (fixed; see `ENCLOSURE.md`) |
 | `cad_gear` | 75 | 9.9 s | 75 | 0.13 s | pass |
 | `cad_bevel_gear` | timeout | >300 s | timeout | >90 s | not measured |
 | `cad_plate_holes` | 13 | 10.2 s | 13 | 0.15 s | pass |
@@ -36,11 +36,10 @@ Face-type comparison:
 - `cad_tube_fillet`: native 8 plane + 3 cylinder + 5 B-spline; Rust 851
   plane + 3 cylinder + 35 torus + 52 B-spline.
 - `cad_tapered_boss`: native 2 plane + 9 B-spline; Rust 2,656 plane.
-- `cad_enclosure_shell`: native 12 plane + 24 cylinder + 16 sphere; Rust
-  17 plane + 24 cylinder + 16 sphere. The exported STEP is also poor:
-  native judge on the Rust STEP sees a 277.5 mm² plane 0.60 mm off the mesh,
-  `within` 0.907, while the in-memory judge sees 0.0107 p99 and wrong-way
-  0.46 (the raw STL winding is not oriented before judging).
+- `cad_enclosure_shell`: fixed to the same 12 plane + 24 cylinder + 16
+  sphere as native. The missing cavity ceiling was previously repaired as a
+  curved dome, and nested cavity shells were oriented outward. Both are
+  corrected; the STEP and both judges pass. Details in `ENCLOSURE.md`.
 
 ## Workstreams
 
@@ -74,3 +73,25 @@ Face-type comparison:
   measured no-go with the public API limits named.
 - Bevel gear: both native and Rust time out; record as a known limit unless a
   fast path makes it exact.
+
+## Current outcomes
+
+- **Enclosure: fixed.** 52 faces, native volume, both judges pass, OCP valid.
+  See `ENCLOSURE.md`.
+- **Verification harness: in place.** `web/tests/parity_cad.py`,
+  `web/tests/browser-cad-complex.js`, and `PHASE4_VERIFY.md`.
+- **Fillet rounds: measured no-go for a safe public-option fix.** The 44-face
+  prototype exists but sits in a 0.0039–0.0042 mm window; 0.0045 mm produces
+  a 23,432 mm³ solid. The required kernel changes (chord-facet growth,
+  blend-patch clusters, atomic region union) are in `ROUNDS.md`.
+- **Swept fillets: measured.** A generic detector is not in place.
+  - `cad_tube_fillet`: a probe built the known plate/cylinder/bore and
+    filleted its joints to 13 faces, 9,728.297 mm³, both judges pass and OCP
+    valid, but the construction is fixture-specific. A detector still has to
+    extract the plate, boss, bore and joint fillets from the mesh.
+  - `cad_cam_fillet`: the exact closed marched fillet has no valid public
+    API/STEP form. A sampled-section loft gives 35 faces, 7,559.015 mm³,
+    judge pass and OCP valid, but it is an approximation and needs a generic
+    rounded-prism detector. Details and API gaps are in `SWEEP.md`.
+- **Bevel gear: still a known timeout** on both engines unless the loft fast
+  path lands.
