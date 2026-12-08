@@ -79,8 +79,9 @@ at least 99% of the surface within twice the tolerance:
 - the STEP reads back in OCP as one valid solid with four faces and
   3,473.059533 mm³.
 
-The 1,000,000-triangle block takes 5.98 s in the browser against 4.98 s
-before the judge; 0.12 s of that is the judge and the rest is variance.
+The 1,000,000-triangle block takes 5.4–6.0 s in the browser against 4.98 s
+before the judge (5.44 s in the final run); 0.12 s of that is the judge and
+the rest is variance.
 
 ## Report fields
 

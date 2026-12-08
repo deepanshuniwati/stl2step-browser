@@ -155,7 +155,7 @@ A 400,000-triangle cylinder takes the exact cylinder path in **0.62 s native**
 instead of general recognition. The current 1,000,000-triangle block still
 takes the general path; the added primitive checks cost about 0.4–0.6 s there
 thanks to the bounding-box fill gate. Its exact-box judge shortcut costs about
-0.12 s, and the browser total is 5.98 s.
+0.12 s, and the browser total is 5.4–6.0 s.
 
 ### Phase 0 profiling
 
@@ -234,7 +234,7 @@ the Smooth candidate are not ported yet. The noise/deflection filters are
 close to native but not identical, and a full scan conversion was not run:
 `mm-convert` on the 382k-triangle noisy plate did not finish in 30 minutes.
 The 1,000,000-triangle block judge uses an exact-box check and costs about
-0.12 s; the browser block takes 5.98 s against 4.98 s before the judge.
+0.12 s; the browser block takes 5.4–6.0 s against 4.98 s before the judge.
 
 ### Mesh repair
 
@@ -296,7 +296,7 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 22,050 triangles | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928093 mm³ | 0.32 s (torus fast path) |
 | Sphere, 5,618 triangles | 1 solid, 1 sphere | valid; 20 × 20 × 20; 4,188.790205 mm³ | 0.06 s (sphere hint) |
 | Sphere, 327,680 triangles + GPU hint | 1 solid, 1 sphere | valid; 2 × 2 × 2; 4.188790 mm³ | 0.925 s (137.9 s native without hint) |
-| 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 5.98 s (with judge) |
+| 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 5.4–6.0 s (with judge) |
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.1 s (torus fast path) |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 105.9 s browser, 19.5 s + 9.1 s judge native |
 
