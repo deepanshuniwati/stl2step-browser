@@ -408,6 +408,7 @@ npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust r
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-primitives.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-sweeps.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-cad-complex.js
+npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-bracket.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-judge.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-judge-wavy.js
 npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=mesh-mix-rust run-code --filename web/tests/browser-gpu-fallback.js
@@ -427,9 +428,11 @@ The acceptance tests are:
   rotated; each must report its exact `fast_path` and produce a solid.
 - `browser-sweeps.js` — L-shaped extrusion and stepped revolution, axis-aligned
   and rotated; each must report its exact `fast_path` and produce a solid.
-- `browser-cad-complex.js` — gear, plate, mixed boolean, chamfered cross holes
-  and the tapered loft; each must pass the judge, stay at or below the native
-  face count and produce a STEP for OCP.
+- `browser-cad-complex.js` — gear, plate, mixed boolean, chamfered cross holes,
+  tapered loft and bracket fillet network; each must pass the judge, stay at
+  or below the native face count and produce a STEP for OCP.
+- `browser-bracket.js` — the slow blend-patch bracket case; 44 faces, judge
+  pass, STEP for OCP.
 - `browser-judge.js` — block, flanged bushing and coarse plate must pass the
   judge, report the expected `mesh_kind`, and show `File checked`.
 - `browser-judge-wavy.js` — the 50,820-triangle wavy wall must pass the judge
