@@ -50,7 +50,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=28` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=29` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -267,15 +267,14 @@ The full baseline and workstream results are in
   4 torus, 2 B-spline), 23,454.52 mm³, both judges and OCP pass. It uses
   public region union + patch fitting with a volume gate; the deeper kernel
   changes in `ROUNDS.md` remain the general fix.
-- **Swept fillets:** the same blend candidate reduces the tube to **45
-  faces** (native 16) with a passing judge and OCP. The probe’s exact 13-face
-  construction still needs a generic plate/boss/bore/joint detector. The cam’s
-  exact closed fillet has a concrete kernel/STEP gap; the sampled 35-face
-  loft is approximate and not wired in. See `SWEEP.md`.
+- **Swept fillets:** the generic detector in `src/shapes/tube.rs` reads the
+  plate frame, boss/bore radii, span and joint radius from the mesh and builds
+  the tube in **13 faces** (native 16), 9,728.053 mm³, both judges and OCP
+  pass, 1.3 s. The cam’s exact closed fillet has a concrete kernel/STEP gap;
+  the sampled 35-face loft is approximate and not wired in. See `SWEEP.md`.
 
-Current complex-suite gate failures are `cad_cam_fillet` and the tube’s
-native-face-count gate (45 vs 16). The bracket, tapered boss, bevel gear and
-enclosure now pass.
+The only remaining complex-suite gate failure is `cad_cam_fillet`. The
+bracket, tapered boss, bevel gear, tube and enclosure now pass.
 
 ### Mesh repair
 
@@ -341,7 +340,7 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.1 s (torus fast path) |
 | Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 106–116 s browser, 19.5 s + 9.1 s judge native |
 
-The conversion Wasm module is about 10.31 MB (uncompressed, after linking the
+The conversion Wasm module is about 11.23 MB (uncompressed, after linking the
 prism/revolution/loft builders and the judge) and is built from `ogeom` and its dependencies.
 The optional WebGPU preview module is about 0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
@@ -431,8 +430,9 @@ The acceptance tests are:
 - `browser-sweeps.js` — L-shaped extrusion and stepped revolution, axis-aligned
   and rotated; each must report its exact `fast_path` and produce a solid.
 - `browser-cad-complex.js` — gear, plate, mixed boolean, chamfered cross holes,
-  tapered loft, bracket fillet network and the bevel gear; each must pass the
-  judge, stay at or below the expected face count and produce a STEP for OCP.
+  tapered loft, bracket fillet network, bevel gear and tube; each must pass
+  the judge, stay at or below the expected face count and produce a STEP for
+  OCP.
 - `browser-bracket.js` — the slow blend-patch bracket case; 44 faces, judge
   pass, STEP for OCP.
 - `browser-judge.js` — block, flanged bushing and coarse plate must pass the
@@ -531,7 +531,7 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
 - **Feature recognition**: `ogeom` recognises general surfaces and sweeps, and
   a ruled-loft fast path now handles tapered bosses exactly. It does not yet
   recover the native fillet rounds on the L bracket (now 44 via the blend
-  candidate), the tube’s native 16-face feature model (currently 45), the cam
+  candidate), the tube (now 13 faces via the generic detector), the cam
   swept joint, or the desktop’s thread, screw, gear and design-intent rules.
   See `PHASE4.md` and `ROUNDS.md`/`SWEEP.md`.
 - **Fidelity/judge**: the two-way distance, normal, mesh-kind, certainty,
@@ -553,8 +553,8 @@ The Rust engine is a working vertical slice, not full desktop parity yet.
 
 Extrusion, revolution and ruled-loft fast paths are now in place for their
 verified classes. The next implementation steps are: the kernel blend-patch
-and region-union work from `ROUNDS.md` for fillet networks, generic tube/cam
-detectors from `SWEEP.md`, the Smooth
+and region-union work from `ROUNDS.md` for fillet networks, the generic cam
+detector from `SWEEP.md`, the Smooth
 candidate and preset/quality controls, faster scan recognition, the wavy
 mixed-slope revolution (the negative cone half-angle writer issue), faster
 `MeshRegions::find` and per-face build for multi-feature/freeform meshes,

@@ -41,6 +41,7 @@ async (page) => {
     {name: "cad_tapered_boss", faces: 11},
     {name: "cad_bracket_fillets", faces: 44},
     {name: "cad_bevel_gear", faces: 12},
+    {name: "cad_tube_fillet", faces: 13},
   ];
 
   async function convertOne(item, optional = false) {

@@ -271,8 +271,8 @@ native judge also passes all four required browser STEPs (`ok=true`,
   the pre-loft measurement.
 - `cad_bracket_fillets` was fixed after this baseline by the blend candidate:
   44 faces, 23,454.52 mm³, both judges pass, OCP valid. `cad_tube_fillet`
-  drops from 941 to 45 faces with the same candidate; native has 16, so it
-  remains a gate failure. See `PHASE4.md`.
+  was fixed by the generic plate/boss/bore detector: 13 faces (native 16),
+  9,728.053 mm³, both judges and OCP pass, 1.3 s. See `PHASE4.md`.
 - `cad_bevel_gear` was fixed after this baseline by the inner-loop loft:
   12 faces (2 plane, 9 B-spline, 1 bore cylinder), 6,507.28 mm³, 4.9 s,
   judge and OCP valid. Native has no measured face count because it times

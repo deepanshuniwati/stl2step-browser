@@ -12,6 +12,7 @@ mod extrusion;
 mod loft;
 mod revolution;
 mod torus;
+mod tube;
 
 use ogeom::algo::{MeshSolid, MeshSolidReport};
 use ogeom::core::Tolerances;
@@ -47,6 +48,7 @@ pub(crate) fn try_build(
         .or_else(|| torus::detect(mesh, tol))
         .or_else(|| extrusion::detect(mesh, tol))
         .or_else(|| revolution::detect(mesh, tol))
+        .or_else(|| tube::detect(mesh, tol))
         .or_else(|| loft::detect(mesh, tol))
 }
 

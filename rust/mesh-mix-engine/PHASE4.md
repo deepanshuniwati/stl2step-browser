@@ -81,24 +81,24 @@ Face-type comparison:
 - **Verification harness: in place.** `web/tests/parity_cad.py`,
   `web/tests/browser-cad-complex.js`, and `PHASE4_VERIFY.md`.
 - **Fillet rounds: blend candidate now reaches native 44 faces.** A
-  production candidate in `src/shapes/blend.rs` tries two wider
-  coplanar distances, unions the small connected regions, fits a patch over
+  production candidate in `src/shapes/blend.rs` tries a measured wider
+  coplanar distance, unions the small connected regions, fits a patch over
   each cluster, and accepts only a closed solid within 0.05% of the mesh
   volume. `cad_bracket_fillets` is now **44 faces** (8 plane, 20 cylinder,
   10 sphere, 4 torus, 2 B-spline), **23,454.52 mm³** vs native 23,455.59,
   judge pass, OCP valid, 17.4 s. This is a public-API region-union/patch
   candidate; the deeper kernel changes in `ROUNDS.md` are still the clean
   general fix.
-- **Swept fillets: partial.**
-  - `cad_tube_fillet`: the same blend candidate reduces 941 to **45 faces**
-    (16 plane, 25 torus, 4 cylinder), 9,728.02 mm³ vs native 9,727.67, judge
-    pass and OCP valid, but it is not the native 16-face feature model. The
-    probe’s exact 13-face construction still needs a generic detector for the
-    plate, boss, bore and joint fillets.
+- **Swept fillets: tube solved, cam no-go.**
+  - `cad_tube_fillet`: generic detector in `src/shapes/tube.rs` reads the
+    plate frame, boss and bore radii, span and joint radius from the mesh.
+    Result: **13 faces** (8 plane, 3 cylinder, 2 B-spline), **9,728.053 mm³**
+    vs native 9,727.674 (+0.004%), both judges and OCP pass, 1.3 s. Native
+    has 16 faces.
   - `cad_cam_fillet`: the exact closed marched fillet has no valid public
     API/STEP form. A sampled-section loft gives 35 faces, 7,559.015 mm³,
-    judge pass and OCP valid, but it is an approximation and needs a generic
-    rounded-prism detector. Details and API gaps are in `SWEEP.md`.
+    judge pass and OCP valid, but it is an approximation and was not
+    shipped. Details and API gaps are in `SWEEP.md`/`TUBE_CAM.md`.
 - **Loft: done for one-outer-loop tapered profiles.** `cad_tapered_boss`
   now uses `fast_path: "loft"`: 11 faces, 2 planes + 9 B-splines,
   volume 4,292.09 mm3 against native 4,289.59 (+0.06%), both judges pass,
