@@ -222,9 +222,14 @@ cad_tube_fillet: face-count
 cad_bevel_gear: rust-timeout
 ```
 
-After the Phase 4 fast paths landed, the only remaining gate failure is
-`cad_cam_fillet`. The bracket, tapered boss, tube, bevel gear and enclosure
-now pass; the bevel gear has no native face count because native times out.
+After the Phase 4 fast paths landed, every row passes. The bracket is 44
+faces, the tapered boss 11, the tube 13, the bevel gear 12 with no native
+face count (native times out), and the cam **4** faces. The cam was fixed by
+the generic detector in `src/shapes/cam.rs`: 4 faces (2 plane, 2 B-spline),
+7,559.52 mm³ against native 7,568.0 (−0.11%), both judges and OCP valid,
+7.8 s against the 289 s native baseline. OpenCASCADE's fixed-order volume
+rule reads 7,330.35 mm³ on the periodic caps; the adaptive rule used by the
+native pipeline reads 7,559.44 mm³.
 
 `cad_two_bodies` is `pass` with the note that the native reference judge
 reads only the first body (`MULTI`).
@@ -262,10 +267,10 @@ native judge also passes all four required browser STEPs (`ok=true`,
   timeouts used here. The native face count is therefore unavailable and the
   face-count gate is skipped for that model. It is run last so it does not
   delay the rest of the suite.
-- `cad_bracket_fillets`, `cad_cam_fillet`, `cad_tube_fillet` and
-  `cad_tapered_boss` are still far above the native face count. The gate
-  reports them as `face-count` failures; they are the targets of the
-  workstreams in `PHASE4.md`, not regressions introduced by the harness.
+- `cad_bracket_fillets`, `cad_tube_fillet`, `cad_tapered_boss` and
+  `cad_cam_fillet` were far above the native face count at this baseline.
+  All four are fixed: the bracket is 44, the tube 13 (native 16), the tapered
+  boss 11 and the cam 4. The gate now passes every model.
 - `cad_enclosure_shell` was fixed after this baseline: 52 faces, native
   volume, both judges pass and OCP is valid. See `ENCLOSURE.md`; the table
   above is the pre-fix measurement.
@@ -281,6 +286,9 @@ native judge also passes all four required browser STEPs (`ok=true`,
   12 faces (2 plane, 9 B-spline, 1 bore cylinder), 6,507.28 mm³, 4.9 s,
   judge and OCP valid. Native has no measured face count because it times
   out. See `PHASE4.md`.
+- `cad_cam_fillet` was fixed after this baseline by the four-face `cam`
+  detector: 4 faces (2 plane, 2 B-spline), 7,559.52 mm³ against native
+  7,568.0, both judges and OCP valid, 7.8 s. See `PHASE4.md`.
 - The raw STL winding is now oriented before judging, and `judge.exe` repairs
   open STLs first, so `cad_hollow_sphere` and the enclosure no longer get the
   pessimistic wrong-way or raw-mesh distances.

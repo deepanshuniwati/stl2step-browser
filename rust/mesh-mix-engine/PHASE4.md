@@ -14,7 +14,7 @@ Browser: `mm-convert` release binary on the same STL. Times are wall clock.
 | Model | Native faces | Native time | Rust faces | Rust time | Rust judge |
 |---|---:|---:|---:|---:|---|
 | `cad_bracket_fillets` | 44 | 64.4 s | 487 | 11.8 s | pass |
-| `cad_cam_fillet` | 82 | 289.2 s | 3,779 | 21.3 s | pass |
+| `cad_cam_fillet` | 82 | 289.2 s | **4** | 7.8 s | pass (`cam` fast path) |
 | `cad_tube_fillet` | 16 | 190.1 s | 941 | 35.5 s | pass |
 | `cad_tapered_boss` | 11 | 149.2 s | **11** | 0.7 s | pass (`loft` fast path) |
 | `cad_enclosure_shell` | 52 | 17.1 s | 57 → **52** | 1.0 s → 4.5 s | **fail → pass** (fixed; see `ENCLOSURE.md`) |
@@ -31,8 +31,9 @@ Face-type comparison:
 - `cad_bracket_fillets`: native 8 plane + 20 cylinder + 4 torus + 10 sphere
   + 2 B-spline; Rust 434 plane + 15 cylinder + 4 torus + 10 sphere
   + 24 B-spline.
-- `cad_cam_fillet`: native 2 plane + 6 cylinder + 74 B-spline; Rust 3,582
-  plane + 17 cylinder + 11 torus + 1 cone + 168 B-spline.
+- `cad_cam_fillet`: native 2 plane + 6 cylinder + 74 B-spline; Rust 2 plane
+  + 2 B-spline on the exact fast path (previously 3,582 plane + 17 cylinder
+  + 11 torus + 1 cone + 168 B-spline).
 - `cad_tube_fillet`: native 8 plane + 3 cylinder + 5 B-spline; Rust 851
   plane + 3 cylinder + 35 torus + 52 B-spline.
 - `cad_tapered_boss`: now native 2 plane + 9 B-spline on both sides; the `loft` fast path fixes this case.
@@ -69,8 +70,8 @@ Face-type comparison:
   target 44.
 - `cad_enclosure_shell`: 52 faces preferred, written STEP passes native judge
   and OCP; no wrong-way report.
-- `cad_cam_fillet`/`cad_tube_fillet`: either a verified reduction or a
-  measured no-go with the public API limits named.
+- `cad_cam_fillet`/`cad_tube_fillet`: a verified exact reduction, valid OCP
+  solid and both judges passing.
 - Bevel gear: native times out; the Rust inner-loop loft must be valid in OCP,
   match the mesh volume, pass both judges, and keep the bore cylindrical.
 
@@ -89,16 +90,21 @@ Face-type comparison:
   judge pass, OCP valid, 17.4 s. This is a public-API region-union/patch
   candidate; the deeper kernel changes in `ROUNDS.md` are still the clean
   general fix.
-- **Swept fillets: tube solved, cam no-go.**
+- **Swept fillets: tube and cam solved.**
   - `cad_tube_fillet`: generic detector in `src/shapes/tube.rs` reads the
     plate frame, boss and bore radii, span and joint radius from the mesh.
     Result: **13 faces** (8 plane, 3 cylinder, 2 B-spline), **9,728.053 mm³**
     vs native 9,727.674 (+0.004%), both judges and OCP pass, 1.3 s. Native
     has 16 faces.
-  - `cad_cam_fillet`: the exact closed marched fillet has no valid public
-    API/STEP form. A sampled-section loft gives 35 faces, 7,559.015 mm³,
-    judge pass and OCP valid, but it is an approximation and was not
-    shipped. Details and API gaps are in `SWEEP.md`/`TUBE_CAM.md`.
+  - `cad_cam_fillet`: generic detector in `src/shapes/cam.rs` reads the two
+    cap planes, the outer rim, the one-radius top inset and the vertical
+    wall from the mesh. The round is swept as a quarter-circle pipe along
+    the rim's inward offset spine, and the top rim is the inset loop. Result:
+    **4 faces** (2 plane, 2 B-spline), **7,559.52 mm³** vs native 7,568.0
+    (−0.11%), both judges and OCP valid, **7.8 s** against a 289 s native
+    baseline (82 faces). OpenCASCADE's fixed-order volume rule reports
+    7,330.35 mm³ on the periodic caps; the adaptive rule used by the native
+    pipeline reports 7,559.44 mm³.
 - **Loft: done for one-outer-loop tapered profiles.** `cad_tapered_boss`
   now uses `fast_path: "loft"`: 11 faces, 2 planes + 9 B-splines,
   volume 4,292.09 mm3 against native 4,289.59 (+0.06%), both judges pass,

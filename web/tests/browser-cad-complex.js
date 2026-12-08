@@ -31,8 +31,8 @@ async (page) => {
   const download = page.getByRole("link", {name: "Download STEP"});
   const results = [];
 
-  // Native face counts, except the bevel gear where native times out; its
-  // 12-face fast-path result is the verified target.
+  // Native face counts, except the bevel gear where native times out and the
+  // cam where the exact four-face construction is the verified target.
   const required = [
     {name: "cad_gear", faces: 75},
     {name: "cad_plate_holes", faces: 13},
@@ -42,6 +42,7 @@ async (page) => {
     {name: "cad_bracket_fillets", faces: 44},
     {name: "cad_bevel_gear", faces: 12},
     {name: "cad_tube_fillet", faces: 13},
+    {name: "cad_cam_fillet", faces: 4},
   ];
 
   async function convertOne(item, optional = false) {

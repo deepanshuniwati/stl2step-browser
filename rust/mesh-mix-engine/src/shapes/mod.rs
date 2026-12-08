@@ -6,6 +6,7 @@
 
 pub(crate) mod blend;
 mod boxy;
+mod cam;
 mod cone;
 mod cylinder;
 mod extrusion;
@@ -48,6 +49,7 @@ pub(crate) fn try_build(
         .or_else(|| torus::detect(mesh, tol))
         .or_else(|| extrusion::detect(mesh, tol))
         .or_else(|| revolution::detect(mesh, tol))
+        .or_else(|| cam::detect(mesh, tol))
         .or_else(|| tube::detect(mesh, tol))
         .or_else(|| loft::detect(mesh, tol))
 }

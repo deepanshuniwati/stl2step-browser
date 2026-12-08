@@ -8,20 +8,26 @@ Date: 2026-12-08. Worktree: `phase4-sweep`. Probe: `src/bin/sweep_probe.rs`
 | Fixture | Exact swept fillet now? | Measured result | Verdict |
 |---|---|---|---|
 | `cad_tube_fillet` | **Yes**, with public `fillet_faces` plus an assembly of the base solid | 13 faces, 9728.297 mm³, both judges pass, OCP reads 9728.298 mm³, 0.70 s geometry | **GO** |
-| `cad_cam_fillet` | **No**, the closed swept fillet face has no valid public-API/STEP form yet | A 35-face horizontal-section loft (not a true swept fillet) is 7559.01 mm³, both judges pass, OCP reads 7558.74 mm³, 13.8 s | **Approximate GO**; exact surface needs a kernel feature |
+| `cad_cam_fillet` | **Yes**, as a closed quarter-round pipe shell plus a four-face assembly | 4 faces, 7,559.523 mm³, both judges pass, OCP valid, adaptive 7,559.44 mm³, 7.8 s | **GO** |
 
-Postscript: the generic detector in `src/shapes/tube.rs` now reads the
-plate, boss, bore, span and joint radius from the mesh and builds the tube
-in **13 faces**, 9,728.053 mm3, 1.3 s, both judges and OCP pass. The cam
-remains a no-go; the 35-face sampled loft was not shipped.
+Postscript: the generic detectors in `src/shapes/tube.rs` and
+`src/shapes/cam.rs` now read the plate/boss/bore/joint and the
+cap/profile/wall/fillet from the mesh alone. The tube is built in **13
+faces**, 9,728.053 mm3, 0.8 s, both judges and OCP pass. The cam is built
+in **4 faces**, 7,559.523 mm3, 7.8 s, both judges and OCP pass; the 35-face
+sampled loft was not shipped. The cam's exact STEP reads back correctly
+under the native pipeline's adaptive volume rule (7,559.44 mm3);
+OpenCASCADE's fixed-order rule reports 7,330.35 mm3 on the periodic caps,
+the same reader limitation as the bevel gear.
 
-The tube is a clean win: 13 faces against the native 16 (and the current
-Rust conversion's 941), volume within 0.007% of native, both judges and OCP
-agree. The cam can be reduced from 3,779 faces to 35 by a loft, and it
-passes both judges, but the fillet is approximated by sections, not built as
-the swept rolling-ball surface. The exact swept cam geometry can be built
-in memory (4 faces, judge pass) but the exported STEP reads back with the
-wrong volume (5,589 mm³ against 7,559 mm³), so it is not acceptable yet.
+The tube is a clean win: 13 faces against the native 16 (and the general
+path's 941), volume within 0.007% of native, both judges and OCP agree. The
+cam is now 4 faces against the native 82, volume within 0.11%, and its
+quarter-round is the true rolling-ball surface: a pipe shell swept along the
+rim's inward offset spine, not a section approximation. The earlier exact
+surface blockers (closed `fillet_sheet_edges`, the `fillet_faces` chart
+target, unsupported closed `make_sweep_surface` and the flush wedge boolean)
+are sidestepped by assembling the four faces directly.
 
 ## Native baseline
 
