@@ -3,8 +3,8 @@
 Phase 4 targets the mechanical parts the native CAD pipeline simplifies to a
 small number of editable faces. The browser already matches native on boxes,
 plates with holes, cylinders, cones, spheres, tori, the gear-like extrusion,
-mixed booleans and the enclosure's face types. The remaining gap is complex
-fillets, lofts and swept freeforms.
+mixed booleans and the enclosure's face types. Phase 4 covered the remaining
+gap: complex fillets, lofts and swept freeforms.
 
 ## Baseline
 

@@ -184,7 +184,18 @@ shells with the remaining 7 faces.
 - probe time: **701 ms** (geometry only; the current general Rust path is 35.5 s, native 190.1 s)
 - artifacts: `output/playwright/probe-tube.step`, `probe-tube.log`
 
-### Cam exact swept (NO-GO in STEP)
+### Cam exact swept (superseded by the production assembly)
+
+The production detector in `src/shapes/cam.rs` keeps the same four-face
+idea but fixes the two blockers this probe hit: the arc face's surface is
+turned over while its boundary wires stay in the wedge's sense, the wall is
+restated as a NURBS patch, and the no-area-floor cap grouping keeps the
+cam's tiny bottom slivers. The exported STEP now reads back correctly under
+the native pipeline's adaptive rule: **4 faces**, **7,559.523 mm³** in
+memory, **7,559.442 mm³** adaptive, both judges and OCP valid, 7.8 s.
+OpenCASCADE's fixed-order rule still reports 7,330.346 mm³ on the periodic
+caps; that is the same reader limitation as the bevel gear, not a wrong
+solid. The notes below record the earlier blocked routes.
 
 `cam-assemble` extracts the 100-vertex bottom cap boundary, fits a periodic
 profile, builds the sharp prism (3 faces, 7610.321 mm³), offsets the profile
@@ -205,9 +216,11 @@ side to z = 8.5, inset top, fillet).
 - probe time: **21.1 s**
 - artifacts: `output/playwright/probe-cam.step`, `probe-cam-assemble.log`
 
-Why it is not acceptable: BRepCheck/`is_valid` alone is not enough; the
-read-back volume and OCP mass properties are wrong, so a released STEP
-would fail downstream use. This is the concrete no-go.
+Why it was not acceptable then: BRepCheck/`is_valid` alone is not enough;
+the read-back volume and OCP mass properties were wrong, so a released STEP
+would fail downstream use. The production assembly fixes the face
+orientation and the wall chart, and the adaptive read-back now matches the
+in-memory volume.
 
 ### Cam loft (approximate GO)
 
@@ -254,19 +267,14 @@ height; the probe uses the known cam orientation.
    base with `fuse` + `cut_seated` and applies `fillet_faces` to the two
    outer joints. It matches native within 0.01% volume with 13 faces and
    both judges pass. This is the recommended first production integration.
-2. **Cam exact — no-go until a kernel feature.** The smallest useful kernel
-   feature is a **solid-edge fillet** (or a closed marched round on a
-   shell): round a named closed edge of a solid with the rolling ball,
-   returning a valid shell/solid and a STEP-exportable fillet face. The
-   current `fillet_sheet_edges` closed-edge restriction
-   (`sheet_curved.rs:1313`) is the direct blocker. A second acceptable
-   feature is a closed `make_sweep_surface` with a non-periodic chart, or a
-   `fillet_faces` closed-B-spline trim path with a loose chart target.
-3. **Cam approximate — measured go, if an approximate fast path is
-   acceptable.** The 35-face loft passes both judges and OCP with 0.12%
-   volume error. Before adopting it, tune the section count (34 sections
-   cost 13.8 s here; fewer arc steps may still pass) and add a detector for
-   the cam's cap loop. Do not silently label it an exact fillet.
+2. **Cam exact — go now.** The production route is the four-face assembly:
+   bottom plane, NURBS wall, swept quarter-round pipe along the offset spine,
+   and inset top. It matches native within 0.11% volume with 4 faces, passes
+   both judges and OCP, and runs in 7.8 s. The earlier closed-edge fillet
+   blockers are sidestepped rather than fixed; the kernel features below are
+   still the clean general solution for arbitrary closed edges.
+3. **Cam approximate — no longer needed.** The 35-face loft was measured
+   (0.12% volume error) but is not shipped; the exact four-face route landed.
 4. **Do not tune the current general detector on this fixture.** The
    current 3,779-face result already passes; the work above is a separate
    fast path and no production detector or `lib.rs` was changed.
