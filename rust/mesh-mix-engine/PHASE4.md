@@ -19,7 +19,7 @@ Browser: `mm-convert` release binary on the same STL. Times are wall clock.
 | `cad_tapered_boss` | 11 | 149.2 s | **11** | 0.7 s | pass (`loft` fast path) |
 | `cad_enclosure_shell` | 52 | 17.1 s | 57 → **52** | 1.0 s → 4.5 s | **fail → pass** (fixed; see `ENCLOSURE.md`) |
 | `cad_gear` | 75 | 9.9 s | 75 | 0.13 s | pass |
-| `cad_bevel_gear` | timeout | >300 s | timeout | >90 s | not measured |
+| `cad_bevel_gear` | timeout | >300 s | **12** | 4.9 s | pass (`loft` + bore) |
 | `cad_plate_holes` | 13 | 10.2 s | 13 | 0.15 s | pass |
 | `cad_mixed_boolean` | 10 | 16.8 s | 10 | 0.31 s | pass |
 | `cad_cross_holes_chamfer` | 29 | 16.8 s | 29 | 0.29 s | pass |
@@ -71,8 +71,8 @@ Face-type comparison:
   and OCP; no wrong-way report.
 - `cad_cam_fillet`/`cad_tube_fillet`: either a verified reduction or a
   measured no-go with the public API limits named.
-- Bevel gear: both native and Rust time out; record as a known limit unless a
-  fast path makes it exact.
+- Bevel gear: native times out; the Rust inner-loop loft must be valid in OCP,
+  match the mesh volume, pass both judges, and keep the bore cylindrical.
 
 ## Current outcomes
 
@@ -105,7 +105,13 @@ Face-type comparison:
   OCP valid, 0.7 s. The profile is cut into nine trimmed edges before the
   loft; one closed periodic wall face read back at 4,043 mm3 under
   OpenCASCADE's default volume rule, while the nine-face wall reads
-  4,292.28 mm3. The bevel gear has two cap loops (outer + bore), so the
-  current detector rejects it by design.
-- **Bevel gear: still a known timeout** on both engines; supporting its
-  inner bore is the next loft extension.
+  4,292.28 mm3.
+- **Bevel gear: solved by the inner-loop loft.** `cad_bevel_gear` now takes
+  `fast_path: "loft"`: **12 faces** (2 plane, 9 B-spline, 1 bore cylinder),
+  **6,507.27855 mm3**, 4.9 s against a previous >300 s timeout. The crate
+  judge passes (p99 0.0133, max 0.0291) and native OCP judges the STEP as
+  valid, 1 shell, 12 faces, with the same adaptive volume. OpenCASCADE's
+  fixed-order volume rule reports 6,461.6 mm3 on the annular spline caps;
+  the adaptive rule used by the native pipeline reports 6,507.2785 mm3.
+  One central circular bore is supported; non-circular, off-axis and
+  multiple holes are rejected.
