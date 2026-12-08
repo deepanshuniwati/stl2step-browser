@@ -3,12 +3,12 @@
 Date: 2026-12-08. Worktree: `phase5-tube-cam`. New code:
 
 - `src/shapes/tube.rs` — the detector and its unit tests.
-- `tests/tube_cam.rs` — a small test target that supplies the `shapes`
-  parent (`wrap`, `ShapeKind`) while `src/shapes/mod.rs` is untouched.
+- `tests/tube_cam.rs` — a small test target that supplied the `shapes`
+  parent while the detector was unregistered; it can be removed after
+  integration.
 
-`src/shapes/mod.rs` and `src/lib.rs` were not edited. Nothing is wired into
-`try_build` yet; integration needs one `mod tube;` line and one
-`tube::detect(mesh, tol)` call.
+`src/shapes/mod.rs` now registers `mod tube;` and calls
+`tube::detect(mesh, tol)` after the revolution path.
 
 ## Verdict
 

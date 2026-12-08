@@ -222,6 +222,10 @@ cad_tube_fillet: face-count
 cad_bevel_gear: rust-timeout
 ```
 
+After the Phase 4 fast paths landed, the only remaining gate failure is
+`cad_cam_fillet`. The bracket, tapered boss, tube, bevel gear and enclosure
+now pass; the bevel gear has no native face count because native times out.
+
 `cad_two_bodies` is `pass` with the note that the native reference judge
 reads only the first body (`MULTI`).
 
