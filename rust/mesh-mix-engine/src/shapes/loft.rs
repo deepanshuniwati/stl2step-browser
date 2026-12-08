@@ -9,6 +9,13 @@
 //! built as one exact ruled B-spline wall between the fitted base curve and
 //! its affine image, capped by two planes.
 //!
+//! A cap may also have one inner loop, which is accepted only when it is a
+//! circle in the cap plane and the two inner circles are the same circle on
+//! the same axis: a central cylindrical bore. The bore is cut through the
+//! ruled loft with a cylinder, leaving annular caps. Any other hole (not a
+//! circle, more than one, or a different radius or axis at the two caps)
+//! rejects the mesh.
+//!
 //! That is deliberately stricter than "it has two parallel caps". A box, a
 //! prism, a cylinder, a cone, a sphere, a torus and a part with a hole all
 //! fail one of the checks. The top outline must be a genuine affine copy of
@@ -20,13 +27,15 @@
 //! never to a world axis, so a rotated and translated part converts as
 //! exactly as an axis-aligned one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use ogeom::algo::{MeshSolid, make_edge, make_wire_welded, surface_properties, volume_properties};
+use ogeom::algo::{
+    MeshSolid, make_cylinder, make_edge, make_wire_welded, surface_properties, volume_properties,
+};
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
 use ogeom::geom::{BSplineCurve, Curve, Curve3d, SurfaceGeometry};
-use ogeom::math::Point;
+use ogeom::math::{Direction, Frame, Point, Vector};
 use ogeom::mesh::Deflection;
 use ogeom::offset::make_loft_solid;
 use ogeom::topo::{ShapeType, Triangulation, explore_unique};
@@ -101,6 +110,31 @@ const MOST_FACES: usize = 64;
 /// tapered boss read back 4,043 mm³ against 4,292); several trimmed wall
 /// faces, as the native loft has, keep the volume exact.
 const PROFILE_SEGMENTS: usize = 9;
+
+/// How far the bore cutter stands beyond each cap, as a share of the loft
+/// height. The cylinder must pass fully through the loft so its own caps are
+/// outside the result; the exact overshoot does not change the removed
+/// volume.
+const BORE_OVERSHOOT: f64 = 0.25;
+
+/// A central cylindrical bore through both caps, in the cap chart.
+struct Bore {
+    /// The circle's centre, in `(ex, ey)` from the fit's `origin`.
+    centre: Vec2,
+    radius: f64,
+    /// The two cap inner rim polygons' areas. They are equal for a true
+    /// cylinder; the mean is the cross-section area the mesh's inner wall
+    /// removes per unit height.
+    low_area: f64,
+    high_area: f64,
+}
+
+impl Bore {
+    /// The cross-section area of the mesh's own inner prism.
+    fn area(&self) -> f64 {
+        0.5 * (self.low_area + self.high_area)
+    }
+}
 
 pub(crate) fn detect(
     mesh: &Triangulation,
@@ -219,6 +253,8 @@ struct Fit {
     curve: BSplineCurve,
     /// The affine map from the base profile to the top, in `(ex, ey)`.
     map: Affine2,
+    /// The central cylindrical bore, when both caps have one inner circle.
+    bore: Option<Bore>,
 }
 
 /// A 2D affine map `p -> M p + t`, in the chart of the cap planes.
@@ -570,28 +606,47 @@ fn fit_profiles(
         return None;
     }
 
-    // The two caps' rims. More than one ring means a hole, which this fast
-    // path does not build.
-    let base_ring = boundary_loop(mesh, &base_cap)?;
-    let top_ring = boundary_loop(mesh, &top_cap)?;
-    if base_ring.len() < LEAST_LOOP_POINTS || top_ring.len() < LEAST_LOOP_POINTS {
-        return None;
-    }
-    if base_ring.len() > MOST_LOOP_POINTS || top_ring.len() > MOST_LOOP_POINTS {
+    // The two caps' rims. A hole adds a second ring; this fast path supports
+    // one central circular bore and nothing else.
+    let base_rings = boundary_loops(mesh, &base_cap)?;
+    let top_rings = boundary_loops(mesh, &top_cap)?;
+    if base_rings.len() > 2 || top_rings.len() > 2 || base_rings.len() != top_rings.len() {
         return None;
     }
 
-    let mut base_loop = project_loop(mesh, &base_ring, axis, axial.low_offset, linear)?;
-    let mut top_loop = project_loop(mesh, &top_ring, axis, axial.high_offset, linear)?;
+    let (ex, ey) = perpendicular_basis(axis);
+    let base_projected = base_rings
+        .iter()
+        .map(|ring| project_loop(mesh, ring, axis, axial.low_offset, linear))
+        .collect::<Option<Vec<_>>>()?;
+    let top_projected = top_rings
+        .iter()
+        .map(|ring| project_loop(mesh, ring, axis, axial.high_offset, linear))
+        .collect::<Option<Vec<_>>>()?;
+    let chart_origin = *base_projected.first()?.first()?;
+    let base_outer = outer_ring(&base_projected, chart_origin, ex, ey)?;
+    let top_outer = outer_ring(&top_projected, chart_origin, ex, ey)?;
+    let mut base_loop = base_projected[base_outer].clone();
+    let mut top_loop = top_projected[top_outer].clone();
+    let base_inner = (base_projected.len() == 2).then(|| base_projected[1 - base_outer].clone());
+    let top_inner = (top_projected.len() == 2).then(|| top_projected[1 - top_outer].clone());
+    if base_loop.len() < LEAST_LOOP_POINTS || top_loop.len() < LEAST_LOOP_POINTS {
+        return None;
+    }
+    if base_loop.len() > MOST_LOOP_POINTS || top_loop.len() > MOST_LOOP_POINTS {
+        return None;
+    }
 
     let origin = base_loop.first().copied()?;
-    let (ex, ey) = perpendicular_basis(axis);
     let mut base_2d = planar_points(&base_loop, origin, ex, ey);
     let mut top_2d = planar_points(&top_loop, origin, ex, ey);
 
     // Both rings are walked the way their cap's triangles traverse them, and
     // the two caps face opposite ways. Turn both counter-clockwise about
-    // `axis` so the loft does not twist.
+    // `axis` so the loft does not twist. The raw signs still say whether a
+    // second ring is a hole (opposite winding) or an island (same winding).
+    let base_winding = signed_area(&base_2d);
+    let top_winding = signed_area(&top_2d);
     if signed_area(&base_2d) < 0.0 {
         base_2d.reverse();
         base_loop.reverse();
@@ -619,6 +674,59 @@ fn fit_profiles(
     {
         return None;
     }
+
+    // A hole is accepted only as one central cylindrical bore. Both inner
+    // rims must wind against their cap's outer rim (a hole, not an island),
+    // lie inside the profile, and be circles of one radius on one axis.
+    let bore = match (base_inner.as_deref(), top_inner.as_deref()) {
+        (None, None) => None,
+        (Some(low), Some(high)) => {
+            let low_2d = planar_points(low, origin, ex, ey);
+            let high_2d = planar_points(high, origin, ex, ey);
+            let low_area = signed_area(&low_2d);
+            let high_area = signed_area(&high_2d);
+            if base_winding * low_area >= 0.0
+                || top_winding * high_area >= 0.0
+                || !is_simple(&low_2d, collinear)
+                || !is_simple(&high_2d, collinear)
+                || !low_2d.iter().all(|point| inside(*point, &base_2d))
+                || !high_2d.iter().all(|point| inside(*point, &top_2d))
+            {
+                return None;
+            }
+            let (low_centre, low_radius) = fit_circle(&low_2d, linear)?;
+            let (high_centre, high_radius) = fit_circle(&high_2d, linear)?;
+            let radius_tolerance = (linear * 8.0).max(low_radius.max(high_radius) * 1e-4);
+            let centre_tolerance = radius_tolerance;
+            let centre_offset = ((low_centre[0] - high_centre[0]).powi(2)
+                + (low_centre[1] - high_centre[1]).powi(2))
+            .sqrt();
+            if (low_radius - high_radius).abs() > radius_tolerance
+                || centre_offset > centre_tolerance
+            {
+                return None;
+            }
+            let centre = [
+                0.5 * (low_centre[0] + high_centre[0]),
+                0.5 * (low_centre[1] + high_centre[1]),
+            ];
+            let radius = 0.5 * (low_radius + high_radius);
+            // The bore must pass through material, not out of the side
+            // wall: keep a whole mesh tolerance between it and the outer rim.
+            let clearance =
+                min_loop_distance(centre, &base_2d).min(min_loop_distance(centre, &top_2d));
+            if !clearance.is_finite() || clearance <= radius + linear * SLACK {
+                return None;
+            }
+            Some(Bore {
+                centre,
+                radius,
+                low_area,
+                high_area: -high_area,
+            })
+        }
+        _ => return None,
+    };
 
     // Fit the base outline through the mesh's own rim points, with
     // arc-length parameters. The points lie on the original profile exactly;
@@ -690,20 +798,41 @@ fn fit_profiles(
     }
 
     // The cap areas must agree with the affine scale: a different lobe count
-    // or a profile that is not a scaled copy shows up here.
-    let area_share = top_area / base_area;
+    // or a profile that is not a scaled copy shows up here. The bore is a
+    // cylinder, so it does not scale; recover each cap's outer area by
+    // adding that cap's own inner polygon back.
+    let (base_outer_area, top_outer_area) = match &bore {
+        Some(inner) => (base_area + inner.low_area, top_area + inner.high_area),
+        None => (base_area, top_area),
+    };
+    let area_share = top_outer_area / base_outer_area;
     let mapped_share = map.determinant().abs();
-    let area_tolerance = area_share * 0.02 + linear * perimeter * SLACK / base_area;
+    let area_tolerance = area_share * 0.02 + linear * perimeter * SLACK / base_outer_area;
     if (area_share - mapped_share).abs() > area_tolerance {
         return None;
     }
 
     // The mesh's own volume must be the volume of the two cap polygons swept
-    // between them. This catches a mesh whose wall is a different surface
-    // even when every vertex still happens to lie on two planes.
+    // between them, less the bore prism. This catches a mesh whose wall is a
+    // different surface even when every vertex still happens to lie on two
+    // planes.
     let integral = determinant_integral(&map)?;
-    let expected = height * base_area * integral;
-    let surface_area = 2.0 * base_area + perimeter * height;
+    let (expected, surface_area) = match &bore {
+        Some(inner) => {
+            let outer_expected = height * base_outer_area * integral;
+            let bore_volume = height * inner.area();
+            (
+                outer_expected - bore_volume,
+                2.0 * (base_outer_area - inner.area())
+                    + perimeter * height
+                    + std::f64::consts::TAU * inner.radius * height,
+            )
+        }
+        None => (
+            height * base_area * integral,
+            2.0 * base_area + perimeter * height,
+        ),
+    };
     let volume_tolerance = expected * 0.02 + linear * surface_area * SLACK;
     if (volume - expected).abs() > volume_tolerance {
         return None;
@@ -722,11 +851,16 @@ fn fit_profiles(
         ey,
         curve,
         map,
+        bore,
     })
 }
 
-/// Walk the boundary edges of one cap into a single ordered loop.
-fn boundary_loop(mesh: &Triangulation, cap_triangles: &[usize]) -> Option<Vec<u32>> {
+/// Walk the boundary edges of one cap into ordered loops.
+///
+/// A cap without a hole has one loop; a cap with holes has one loop per rim.
+/// Each boundary vertex must have exactly one outgoing boundary edge, so a
+/// pinched cap where two rims meet at a vertex is rejected.
+fn boundary_loops(mesh: &Triangulation, cap_triangles: &[usize]) -> Option<Vec<Vec<u32>>> {
     let mut uses: HashMap<(u32, u32), (usize, (u32, u32))> = HashMap::new();
     for &index in cap_triangles {
         let triangle = mesh.triangles[index];
@@ -757,20 +891,40 @@ fn boundary_loop(mesh: &Triangulation, cap_triangles: &[usize]) -> Option<Vec<u3
         return None;
     }
 
-    let start = *next.keys().min()?;
-    let mut loop_vertices = Vec::with_capacity(boundary);
-    let mut current = start;
-    loop {
-        loop_vertices.push(current);
-        current = *next.get(&current)?;
-        if current == start {
-            break;
+    let mut starts: Vec<u32> = next.keys().copied().collect();
+    starts.sort_unstable();
+    let mut seen: HashSet<u32> = HashSet::with_capacity(boundary);
+    let mut loops = Vec::new();
+    for start in starts {
+        if seen.contains(&start) {
+            continue;
         }
-        if loop_vertices.len() > boundary {
+        let mut loop_vertices = Vec::new();
+        let mut current = start;
+        loop {
+            if !seen.insert(current) {
+                // A second rim reaching a vertex already used by this one is
+                // a pinched or self-touching cap, not two separate rims.
+                return None;
+            }
+            loop_vertices.push(current);
+            current = *next.get(&current)?;
+            if current == start {
+                break;
+            }
+            if loop_vertices.len() > boundary {
+                return None;
+            }
+        }
+        if loop_vertices.len() < 3 {
             return None;
         }
+        loops.push(loop_vertices);
     }
-    (loop_vertices.len() == boundary).then_some(loop_vertices)
+    if loops.is_empty() || loops.iter().map(Vec::len).sum::<usize>() != boundary {
+        return None;
+    }
+    Some(loops)
 }
 
 /// Snap a cap's rim onto its fitted plane.
@@ -833,6 +987,36 @@ fn loop_perimeter(polygon: &[Vec2]) -> f64 {
         sum += ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
     }
     sum
+}
+
+/// The index of the ring enclosing the largest area: the outer profile of a
+/// cap. Any other ring is a hole (or an island, which the winding check
+/// rejects later).
+fn outer_ring(rings: &[Vec<Vec3>], origin: Vec3, ex: Vec3, ey: Vec3) -> Option<usize> {
+    let mut best: Option<(f64, usize)> = None;
+    for (index, ring) in rings.iter().enumerate() {
+        let area = signed_area(&planar_points(ring, origin, ex, ey)).abs();
+        if !area.is_finite() {
+            return None;
+        }
+        if best.is_none_or(|(held, _)| area > held) {
+            best = Some((area, index));
+        }
+    }
+    best.map(|(_, index)| index)
+}
+
+/// The smallest distance from `point` to any edge of the loop.
+fn min_loop_distance(point: Vec2, polygon: &[Vec2]) -> f64 {
+    let mut smallest = f64::INFINITY;
+    for index in 0..polygon.len() {
+        smallest = smallest.min(distance_to_segment(
+            point,
+            polygon[index],
+            polygon[(index + 1) % polygon.len()],
+        ));
+    }
+    smallest
 }
 
 /// Remove points that only subdivide a straight edge, with the given
@@ -911,8 +1095,16 @@ fn is_polygon(reduced: &[Vec2], linear: f64) -> bool {
 /// A least-squares circle through every loop point; a faceted cylinder or a
 /// cone cap is a ring of points on one.
 fn is_circle(points: &[Vec2], linear: f64) -> bool {
+    fit_circle(points, linear).is_some()
+}
+
+/// Fit a circle to the loop and require every point to lie on it. Returns
+/// the centre and radius, or `None` when the points are not a circle to the
+/// mesh's own accuracy. A loop with fewer than six points is left out: four
+/// points would fit a circle even when they are a square's corners.
+fn fit_circle(points: &[Vec2], linear: f64) -> Option<(Vec2, f64)> {
     if points.len() < 6 {
-        return false;
+        return None;
     }
     // x^2 + y^2 = 2 a x + 2 b y + c
     let mut normal = [[0.0_f64; 3]; 3];
@@ -927,20 +1119,19 @@ fn is_circle(points: &[Vec2], linear: f64) -> bool {
             }
         }
     }
-    let Some(solution) = solve3(normal, rhs) else {
-        return false;
-    };
+    let solution = solve3(normal, rhs)?;
     let centre = [solution[0], solution[1]];
     let radius_squared = solution[2] + centre[0] * centre[0] + centre[1] * centre[1];
     if !radius_squared.is_finite() || radius_squared <= 0.0 {
-        return false;
+        return None;
     }
     let radius = radius_squared.sqrt();
     let allowed = (linear * 8.0).max(radius * 1e-4);
-    points.iter().all(|point| {
+    let on_circle = points.iter().all(|point| {
         let distance = ((point[0] - centre[0]).powi(2) + (point[1] - centre[1]).powi(2)).sqrt();
         (distance - radius).abs() <= allowed
-    })
+    });
+    on_circle.then_some((centre, radius))
 }
 
 fn solve3(mut matrix: [[f64; 3]; 3], mut rhs: [f64; 3]) -> Option<[f64; 3]> {
@@ -1419,6 +1610,49 @@ fn profile_wire(
         .map(|built| built.shape)
 }
 
+/// Cut `tool` out of `target` with the first boolean that returns one closed
+/// solid. A general cut is tried first; the seated and fuzzy forms exist for
+/// arrangement edges the general one finds hard, and each is kept only when
+/// its result is still one closed solid.
+fn cut_one_solid(
+    model: &mut ogeom::topo::Model,
+    target: &ogeom::topo::Shape,
+    tool: &ogeom::topo::Shape,
+    fuzz: f64,
+    tol: Tolerances,
+) -> Option<ogeom::topo::Shape> {
+    if let Ok(built) = ogeom::boolean::cut(model, target, tool, tol)
+        && one_closed_solid(model, &built.shape)
+    {
+        return Some(built.shape);
+    }
+    if let Ok(built) = ogeom::boolean::cut_seated(model, target, tool, tol)
+        && one_closed_solid(model, &built.shape)
+    {
+        return Some(built.shape);
+    }
+    if let Ok(built) = ogeom::boolean::cut_fuzzy(model, target, tool, fuzz, tol)
+        && one_closed_solid(model, &built.shape)
+    {
+        return Some(built.shape);
+    }
+    None
+}
+
+/// Whether the shape holds exactly one solid, made of one closed shell.
+fn one_closed_solid(model: &ogeom::topo::Model, shape: &ogeom::topo::Shape) -> bool {
+    let Ok(solids) = explore_unique(model, shape, ShapeType::Solid) else {
+        return false;
+    };
+    if solids.len() != 1 {
+        return false;
+    }
+    let Ok(shells) = explore_unique(model, &solids[0], ShapeType::Shell) else {
+        return false;
+    };
+    shells.len() == 1 && ogeom::algo::is_shell_closed(model, &shells[0]).unwrap_or(false)
+}
+
 /// Build the exact ruled loft and check it against the mesh.
 fn build_and_verify(
     mesh: &Triangulation,
@@ -1455,16 +1689,60 @@ fn build_and_verify(
     let top_curve = BSplineCurve::new(base_curve.knots().clone(), top_control, tol).ok()?;
     let top_wire = profile_wire(document.model_mut(), &top_curve, tol)?;
 
-    let built =
+    let outer =
         make_loft_solid(document.model_mut(), &[base_wire, top_wire], &[], true, tol).ok()?;
 
+    // A central bore is cut through the outer loft, from beyond one cap to
+    // beyond the other, so the cutter's own caps never enter the result.
+    let built_shape = match &fit.bore {
+        Some(bore) => {
+            // `fit.origin` is the low profile's first point, already on the
+            // low cap plane; the bore centre is in that same chart.
+            let centre = add(
+                fit.origin,
+                add(scale(fit.ex, bore.centre[0]), scale(fit.ey, bore.centre[1])),
+            );
+            let margin = height * BORE_OVERSHOOT;
+            let start = sub(centre, scale(fit.axis, margin));
+            let frame = Frame::new(
+                Point::from_array(start),
+                Direction::new(Vector::from_array(fit.axis), tol).ok()?,
+                Direction::new(Vector::from_array(fit.ex), tol).ok()?,
+                tol,
+            )
+            .ok()?;
+            let cutter = make_cylinder(
+                document.model_mut(),
+                frame,
+                bore.radius,
+                height + 2.0 * margin,
+                tol,
+            )
+            .ok()?;
+            cut_one_solid(
+                document.model_mut(),
+                &outer.shape,
+                &cutter.shape,
+                (linear * SLACK).max(tol.confusion()),
+                tol,
+            )?
+        }
+        None => outer.shape,
+    };
+
     // The walls must close and the solid must stand on its own.
-    let shells = explore_unique(document.model(), &built.shape, ShapeType::Shell).ok()?;
+    let shells = explore_unique(document.model(), &built_shape, ShapeType::Shell).ok()?;
     if shells.len() != 1 || !ogeom::algo::is_shell_closed(document.model(), &shells[0]).ok()? {
         return None;
     }
+    if fit.bore.is_some() {
+        let solids = explore_unique(document.model(), &built_shape, ShapeType::Solid).ok()?;
+        if solids.len() != 1 {
+            return None;
+        }
+    }
 
-    let faces = explore_unique(document.model(), &built.shape, ShapeType::Face).ok()?;
+    let faces = explore_unique(document.model(), &built_shape, ShapeType::Face).ok()?;
     if faces.len() < 3 || faces.len() > MOST_FACES {
         return None;
     }
@@ -1487,22 +1765,37 @@ fn build_and_verify(
     }
 
     let properties =
-        volume_properties(document.model(), &built.shape, Deflection::default(), tol).ok()?;
+        volume_properties(document.model(), &built_shape, Deflection::default(), tol).ok()?;
     if !properties.mass.is_finite() || properties.mass <= 0.0 {
         return None;
     }
-    // The exact volume of the fitted profiles swept between the two planes.
+    // The exact volume of the fitted outer profile swept between the two
+    // planes, less the bore cylinder. Both are exact, so this is tight.
     let base_profile_area = curve_area(&base_curve, fit.origin, fit.ex, fit.ey)?;
     let integral = determinant_integral(&fit.map)?;
-    let expected = height * base_profile_area * integral;
-    let surface_area = 2.0 * base_profile_area + loop_perimeter_3d(&fit.base_loop) * height;
+    let bore_cap_area = fit
+        .bore
+        .as_ref()
+        .map_or(0.0, |bore| std::f64::consts::PI * bore.radius * bore.radius);
+    let expected = height * base_profile_area * integral - height * bore_cap_area;
+    let bore_wall_area = fit
+        .bore
+        .as_ref()
+        .map_or(0.0, |bore| std::f64::consts::TAU * bore.radius * height);
+    let surface_area = 2.0 * (base_profile_area - bore_cap_area)
+        + loop_perimeter_3d(&fit.base_loop) * height
+        + bore_wall_area;
     let volume_tolerance = expected * 1e-4 + linear * surface_area * SLACK;
     if (properties.mass - expected).abs() > volume_tolerance {
         return None;
     }
     // The mesh's own volume has to agree with the same swept area, to the
-    // accuracy a chorded cap can offer.
-    let mesh_expected = height * fit.base_area * integral;
+    // accuracy a chorded cap can offer. Its bore is a prism of the inner rim
+    // polygons, not the fitted circle.
+    let mesh_expected = match &fit.bore {
+        Some(bore) => height * (fit.base_area + bore.low_area) * integral - height * bore.area(),
+        None => height * fit.base_area * integral,
+    };
     let mesh_volume = mesh.volume();
     let mesh_tolerance = mesh_expected * 0.02 + linear * surface_area * SLACK;
     if (mesh_volume - mesh_expected).abs() > mesh_tolerance {
@@ -1522,7 +1815,7 @@ fn build_and_verify(
 
     let (document, solid) = wrap(
         document,
-        built.shape,
+        built_shape,
         mesh.triangles.len(),
         faces.len(),
         curved,
@@ -1565,7 +1858,7 @@ fn loop_perimeter_3d(points: &[Vec3]) -> f64 {
     sum
 }
 
-/// Every used mesh vertex must lie on a cap or on the ruled wall.
+/// Every used mesh vertex must lie on a cap, the ruled wall, or the bore.
 fn vertices_match(
     mesh: &Triangulation,
     fit: &Fit,
@@ -1591,21 +1884,39 @@ fn vertices_match(
         }
         let p = point(*position);
         let along = dot(p, fit.axis);
+        let offset = sub(p, fit.origin);
+        let q = [dot(offset, fit.ex), dot(offset, fit.ey)];
         if (along - fit.low_offset).abs() <= cap_tolerance {
-            let offset = sub(p, fit.origin);
-            let q = [dot(offset, fit.ex), dot(offset, fit.ey)];
             if !inside_or_on(q, &base_2d, cap_tolerance) {
                 return false;
+            }
+            if let Some(bore) = &fit.bore {
+                let radial =
+                    ((q[0] - bore.centre[0]).powi(2) + (q[1] - bore.centre[1]).powi(2)).sqrt();
+                if radial < bore.radius - cap_tolerance {
+                    return false;
+                }
             }
             continue;
         }
         if (along - fit.high_offset).abs() <= cap_tolerance {
-            let offset = sub(p, fit.origin);
-            let q = [dot(offset, fit.ex), dot(offset, fit.ey)];
             if !inside_or_on(q, &top_2d, cap_tolerance) {
                 return false;
             }
+            if let Some(bore) = &fit.bore {
+                let radial =
+                    ((q[0] - bore.centre[0]).powi(2) + (q[1] - bore.centre[1]).powi(2)).sqrt();
+                if radial < bore.radius - cap_tolerance {
+                    return false;
+                }
+            }
             continue;
+        }
+        if let Some(bore) = &fit.bore {
+            let radial = ((q[0] - bore.centre[0]).powi(2) + (q[1] - bore.centre[1]).powi(2)).sqrt();
+            if (radial - bore.radius).abs() <= wall_tolerance {
+                continue;
+            }
         }
         let s = (along - fit.low_offset) / height;
         if !(0.0..=1.0).contains(&s) {
@@ -1615,8 +1926,7 @@ fn vertices_match(
         let Some(inverse) = cross.inverse() else {
             return false;
         };
-        let offset = sub(p, fit.origin);
-        let q = inverse.apply([dot(offset, fit.ex), dot(offset, fit.ey)]);
+        let q = inverse.apply(q);
         let q3 = Point::from_array(add(
             fit.origin,
             add(scale(fit.ex, q[0]), scale(fit.ey, q[1])),
@@ -1881,6 +2191,95 @@ mod tests {
         (mesh, exact.mass)
     }
 
+    /// The same tapered loft, cut through by `cutter` before it is meshed.
+    fn loft_mesh_with_cutter(
+        base: &[[f64; 3]],
+        top: &[[f64; 3]],
+        cutter: impl FnOnce(&mut Model) -> Shape,
+    ) -> (Triangulation, f64) {
+        let mut document = Document::new();
+        let base_edge = spline_edge(document.model_mut(), base);
+        let top_edge = spline_edge(document.model_mut(), top);
+        let built = make_loft_solid(
+            document.model_mut(),
+            &[base_edge, top_edge],
+            &[],
+            true,
+            tolerance(),
+        )
+        .expect("the loft builds");
+        let tool = cutter(document.model_mut());
+        let cut = ogeom::boolean::cut(document.model_mut(), &built.shape, &tool, tolerance())
+            .expect("the tool cuts the loft");
+        let exact = volume_properties(
+            document.model(),
+            &cut.shape,
+            Deflection::default(),
+            tolerance(),
+        )
+        .expect("the cut loft measures");
+        let deflection = Deflection {
+            chord: 0.02,
+            angular: 0.2,
+            ..Deflection::default()
+        };
+        let mesh = triangulate(document.model(), &cut.shape, deflection, tolerance())
+            .expect("the cut loft triangulates");
+        (mesh, exact.mass)
+    }
+
+    fn vertical_frame(z: f64) -> Frame {
+        Frame::new(
+            Point::new(0.0, 0.0, z),
+            Direction::Z,
+            Direction::X,
+            tolerance(),
+        )
+        .expect("frame")
+    }
+
+    fn assert_bored(mesh: &Triangulation, exact: f64) {
+        let (kind, document, solid) =
+            detect(mesh, tolerance()).expect("the bored loft is recognised");
+        assert_eq!(kind, "loft");
+        assert!(solid.closed);
+        assert_eq!(solid.report.triangles, mesh.triangles.len());
+        assert!(
+            solid.report.faces >= PROFILE_SEGMENTS + 3 && solid.report.faces <= MOST_FACES,
+            "faces {}",
+            solid.report.faces
+        );
+        assert_eq!(solid.report.curved_faces, PROFILE_SEGMENTS + 1);
+
+        let faces = explore_unique(document.model(), &solid.shape, ShapeType::Face)
+            .expect("the built solid has faces");
+        let cylinders = faces
+            .iter()
+            .filter(|face| {
+                document
+                    .model()
+                    .node(face)
+                    .and_then(|node| node.data().as_face())
+                    .and_then(|data| document.model().geometry().surface(data.surface))
+                    .is_some_and(|surface| matches!(surface, SurfaceGeometry::Cylinder(_)))
+            })
+            .count();
+        assert_eq!(cylinders, 1, "one bore wall");
+
+        let properties = volume_properties(
+            document.model(),
+            &solid.shape,
+            Deflection::default(),
+            tolerance(),
+        )
+        .expect("the built solid measures");
+        assert!(
+            (properties.mass - exact).abs() <= exact * 2e-3,
+            "volume {} should be about {exact}",
+            properties.mass
+        );
+    }
+
     fn quantize(mesh: &mut Triangulation) {
         for position in &mut mesh.positions {
             *position = Point::new(
@@ -2118,5 +2517,48 @@ mod tests {
         });
         assert!(mesh.is_closed());
         assert!(detect(&mesh, tolerance()).is_none());
+    }
+
+    #[test]
+    fn detects_a_tapered_loft_with_a_central_bore() {
+        let (base, top) = tapered(0.7, 12.0);
+        let (mesh, exact) = loft_mesh_with_cutter(&base, &top, |model| {
+            make_cylinder(model, vertical_frame(-2.0), 3.0, 16.0, tolerance())
+                .expect("bore cutter")
+                .shape
+        });
+        assert!(mesh.is_closed());
+        assert_bored(&mesh, exact);
+    }
+
+    #[test]
+    fn rejects_a_tapered_loft_with_a_square_hole() {
+        let (base, top) = tapered(0.7, 12.0);
+        let (mesh, _) = loft_mesh_with_cutter(&base, &top, |model| {
+            make_box(model, vertical_frame(-2.0), (8.0, 8.0, 16.0), tolerance())
+                .expect("square cutter")
+                .shape
+        });
+        assert!(mesh.is_closed());
+        assert!(detect(&mesh, tolerance()).is_none());
+    }
+
+    #[test]
+    fn rejects_a_tapered_loft_with_a_conical_hole() {
+        let (base, top) = tapered(0.7, 12.0);
+        let (mesh, _) = loft_mesh_with_cutter(&base, &top, |model| {
+            make_cone(model, vertical_frame(-2.0), 4.0, 2.0, 16.0, tolerance())
+                .expect("cone cutter")
+                .shape
+        });
+        assert!(mesh.is_closed());
+        assert!(detect(&mesh, tolerance()).is_none());
+    }
+
+    #[test]
+    fn a_loft_without_a_bore_keeps_the_plain_ruled_solid() {
+        let (base, top) = tapered(0.7, 12.0);
+        let (mesh, exact) = loft_mesh(&base, &top);
+        assert_tapered(&mesh, exact);
     }
 }
