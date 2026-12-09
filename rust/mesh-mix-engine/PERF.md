@@ -10,6 +10,7 @@ Playwright CLI; native timings are `mm-convert` on the same files.
 |---|---:|
 | Clean Wasm build, all Cargo targets (fresh target dir) | **5m 14s** |
 | Incremental engine rebuild, `--lib` only | **14s** |
+| Fast profile incremental rebuild (`--profile fast`) | **4.9s** |
 | Same rebuild, without `--lib` (six native bins linked for wasm) | **110s** |
 | Longest single dependency (`ogeom-fillet`) | **147s** |
 
@@ -19,7 +20,9 @@ compiled or linked for `wasm32`. The dependency build is the remaining floor;
 `ogeom-fillet` is the critical path.
 
 `--profile fast` (opt-level 2, no LTO, 16 codegen units, incremental) is for
-local iteration. Release keeps opt-level 3, thin LTO and one codegen unit.
+local iteration: an engine-only rebuild takes **4.9s** and produces a 15.1 MB
+Wasm, so it is not for shipping. Release keeps opt-level 3, thin LTO and one
+codegen unit.
 
 ## Wasm size and transfer
 
