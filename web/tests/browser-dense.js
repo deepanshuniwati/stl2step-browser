@@ -1,12 +1,6 @@
 async (page) => {
   const origin = "http://127.0.0.1:8765";
-  const [capability] = await Promise.all([
-    page.waitForResponse((response) => response.url() === origin + "/api/engine"),
-    page.goto(origin + "/web/"),
-  ]);
-  if (capability.ok() && (await capability.json()).desktop === true) {
-    await page.getByLabel("Conversion engine").selectOption("browser");
-  }
+  await page.goto(origin + "/web/");
   const status = page.getByRole("status");
   const ready = status.filter({hasText: /six planar faces\. 40 × 30 × 20 mm overall/});
   await page.getByRole("button", {name: "Try sample block"}).click();

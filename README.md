@@ -1,23 +1,22 @@
 <p align="center">
-  <img src="app/Resources/AppIcon-1024.png" alt="Mesh Mix-S2C" width="112">
+  <img src="docs/images/app-icon.png" alt="Mesh Mix-S2C" width="112">
 </p>
 
 <h1 align="center">Mesh Mix-S2C · Rust/WASM browser engine</h1>
 
 <p align="center">
   <strong>STL → editable STEP, in the browser.</strong><br>
-  A pure-Rust B-rep converter compiled to WebAssembly, with the native
-  Python/OCP engine kept as the reference.
+  A pure-Rust B-rep converter compiled to WebAssembly.
 </p>
 
 <p align="center">
   <code>Phase 0–4 ✅</code> · <code>Optimization ✅</code> ·
-  <code>91 Rust tests</code> · <code>18/18 CAD parity</code> ·
+  <code>91 Rust tests</code> · <code>9/9 complex CAD</code> ·
   <code>17/17 browser suites</code>
 </p>
 
-> The full desktop product guide — downloads, app usage, presets, 3MF projects
-> and desktop builds — is in [`docs/PRODUCT.md`](docs/PRODUCT.md).
+> This repository ships the **browser** converter only. The native Python/OCP
+> engine is not bundled or required.
 
 ## What this build is
 
@@ -26,9 +25,9 @@ meshes into editable STEP solids using [`ogeom`](https://github.com/gilbertorcon
 a pure-Rust B-rep kernel, compiled to WebAssembly and run in the page. No
 Pyodide, no OCP.wasm and no native child process are involved.
 
-Desktop Auto remains the native Python/OCP reference. The browser engine is
-verified against it on the CAD suite, and both results are judged against the
-source mesh.
+The browser engine is the only converter in this repository. Where the phase
+tables quote native reference times, those are historical verification
+measurements; the native engine is not bundled or required.
 
 The work is organized as Phase 0–4 plus a performance/size optimization pass.
 Every phase gate and every complex-CAD row passes.
@@ -56,9 +55,11 @@ Every phase gate and every complex-CAD row passes.
 | Ruled tapered boss | **11** | 4,292.09 | 0.7 s | 1.3 s |
 | 1M-triangle dense box | **6** | 24,000.00 | 0.94 s | 2.38 s |
 
-All rows pass the Rust judge, the native judge and OCP validity. The bevel
-gear has no native face count because the native conversion times out; its
-mesh volume, OCP read-back and both judges agree.
+The browser result passes the Rust judge and STEP read-back. The **Native**
+column records the original reference measurement; that engine is not
+bundled. The original phase verification also checked the browser STEP with
+OCP and the native judge. The bevel gear has no native face count because the
+native reference conversion timed out.
 
 ## Features added
 
@@ -107,10 +108,9 @@ the phase tables above.
 | Check | Result |
 |---|---|
 | Rust unit/integration tests | **91 passed** |
-| CAD parity (`parity_cad.py --only-cached`) | **18/18 rows pass**, exit 0 |
 | Complex browser suite | **9/9 models pass** |
 | Full browser suite, documented static server | **17/17 pass** |
-| Desktop Auto through `web/serve.py` | **pass** |
+| Browser server (`web/serve.py`) | **pass** |
 | Engine Wasm | **10.10 MB** raw · **3.77 MB gzip** · cache `?v=31` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
@@ -132,7 +132,7 @@ the phase tables above.
 4. **SIMD and lazy loading.** Test `+simd128` on the numeric paths, and split
    general recognition into a lazily loaded module if initial download
    matters more than total size.
-5. **Design intent.** Threads, screws, gears and other features the desktop
+5. **Design intent.** Threads, screws, gears and other features the original
    engine recognizes but the browser fast paths do not yet cover.
 
 Known limits are tracked in [`PERF.md`](rust/mesh-mix-engine/PERF.md),
@@ -151,24 +151,23 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
 python web/build_rust.py                 # release + wasm-opt + gzip
 python web/build_rust.py --profile fast  # fast local iteration
-python web/serve.py                      # compressed Wasm + Desktop Auto
+python web/serve.py                      # compressed static server
 ```
 
 For browser-only use, `python -m http.server 8765 --bind 127.0.0.1` also
 works. `--profile fast` overwrites the Wasm with a larger, slower build and
 is not for shipping.
 
-The desktop apps, downloads, presets and 3MF guide are in
-[`docs/PRODUCT.md`](docs/PRODUCT.md). The browser engine's technical notes are
-in [`web/README.md`](web/README.md).
+The browser engine's technical notes, tests and build details are in
+[`web/README.md`](web/README.md). Test fixtures are tracked in
+`web/tests/fixtures/`; `python web/tests/prepare_fixtures.py` places them
+where the tests expect them and generates the 1M block.
 
 ## Project map
 
 - `rust/mesh-mix-engine/` — the Rust/WASM engine, fast paths and judge.
 - `web/` — browser UI, worker, GPU preview and browser acceptance tests.
-- `engine/` — the native Python/OCP reference engine.
-- `app/`, `desktop/` — the macOS and Windows/Linux apps.
-- `tests/` — test models, suite and engine tests.
+- `web/tests/fixtures/` — tracked browser test meshes.
 - `docs/images/` — comparison renders used above.
 
 Deeper notes: [`PROFILE.md`](rust/mesh-mix-engine/PROFILE.md),

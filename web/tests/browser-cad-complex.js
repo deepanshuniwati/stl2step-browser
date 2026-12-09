@@ -1,8 +1,8 @@
 async (page) => {
   // Phase 4 browser acceptance: a few fast complex CAD parts. Each required
   // case must convert through the CAD path (not the exact-facet fallback),
-  // pass the Rust judge, download its STEP for OCP, and stay at or below the
-  // native face count. The tapered boss uses the exact loft fast path.
+  // pass the Rust judge, download its STEP and stay at or below the expected
+  // face count. The tapered boss uses the exact loft fast path.
   // Use the page the CLI already opened, so a worktree can serve on another
   // port when 8765 is occupied; fall back to the documented port.
   const current = page.url();
@@ -14,7 +14,7 @@ async (page) => {
   await page.context().route("**/*", (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.origin === origin && request.method() === "GET" && url.pathname !== "/api/convert") {
+    if (url.origin === origin && request.method() === "GET") {
       seen.add(url.pathname);
       return route.continue();
     }
@@ -23,16 +23,15 @@ async (page) => {
   });
 
   await page.goto(origin + "/web/");
-  const engine = page.getByLabel("Conversion engine");
-  if (await engine.isVisible()) await engine.selectOption("browser");
   const picker = page.getByLabel("Choose an STL file");
   const convert = page.getByRole("button", {name: "Convert to STEP"});
   const status = page.getByRole("status");
   const download = page.getByRole("link", {name: "Download STEP"});
   const results = [];
 
-  // Native face counts, except the bevel gear where native times out and the
-  // cam where the exact four-face construction is the verified target.
+  // Expected face counts from the reference measurements. The bevel gear has
+  // no native count (the reference timed out); the cam uses the verified
+  // four-face construction.
   const required = [
     {name: "cad_gear", faces: 75},
     {name: "cad_plate_holes", faces: 13},
@@ -115,7 +114,7 @@ async (page) => {
       throw new Error(`${item.name}: no face count`);
     }
     if (report.faces > item.faces) {
-      throw new Error(`${item.name}: ${report.faces} faces, native ${item.faces}`);
+      throw new Error(`${item.name}: ${report.faces} faces, expected ${item.faces}`);
     }
     results.push(result);
     return result;

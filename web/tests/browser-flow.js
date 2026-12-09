@@ -5,7 +5,7 @@ async (page) => {
   await page.context().route("**/*", (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.origin === origin && request.method() === "GET" && url.pathname !== "/api/convert") {
+    if (url.origin === origin && request.method() === "GET") {
       return route.continue();
     }
     unexpected.push(request.method() + " " + request.url());
@@ -24,13 +24,7 @@ async (page) => {
     await saved.saveAs("output/playwright/" + name);
   }
 
-  const [capability] = await Promise.all([
-    page.waitForResponse((response) => response.url() === origin + "/api/engine"),
-    page.goto(origin + "/web/"),
-  ]);
-  if (capability.ok() && (await capability.json()).desktop === true) {
-    await page.getByLabel("Conversion engine").selectOption("browser");
-  }
+  await page.goto(origin + "/web/");
   await page.getByRole("button", {name: "Try sample block"}).click();
   await waitFor(/six planar faces\. 40 × 30 × 20 mm overall/);
   await saveStep("block.step");

@@ -5,7 +5,7 @@ async (page) => {
   await page.context().route("**/*", (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.origin === origin && request.method() === "GET" && url.pathname !== "/api/convert") {
+    if (url.origin === origin && request.method() === "GET") {
       seen.add(url.pathname);
       return route.continue();
     }
@@ -14,8 +14,6 @@ async (page) => {
   });
 
   await page.goto(origin + "/web/");
-  const engine = page.getByLabel("Conversion engine");
-  if (await engine.isVisible()) await engine.selectOption("browser");
   const picker = page.getByLabel("Choose an STL file");
   const convert = page.getByRole("button", {name: "Convert to STEP"});
   const status = page.getByRole("status");

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
   <title>Mesh Mix-S2C</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="./favicon.png" type="image/png">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js?v=31"></script>
 </head>
@@ -16,13 +16,6 @@
     <section aria-label="STL conversion">
       <label for="stl">Choose an STL file</label>
       <input id="stl" type="file" accept=".stl">
-      <div id="engine-options" class="engine-options" hidden>
-        <label for="engine-mode">Conversion engine</label>
-        <select id="engine-mode">
-          <option value="desktop">Desktop Auto</option>
-          <option value="browser">Browser (this device)</option>
-        </select>
-      </div>
       <div class="actions">
         <button id="convert" type="button" disabled>Convert to STEP</button>
         <button id="sample" type="button">Try sample block</button>

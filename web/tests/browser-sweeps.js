@@ -1,7 +1,5 @@
 async (page) => {
   await page.goto("http://127.0.0.1:8765/web/");
-  const engine = page.getByLabel("Conversion engine");
-  if (await engine.isVisible()) await engine.selectOption("browser");
   const picker = page.getByLabel("Choose an STL file");
   const convert = page.getByRole("button", {name: "Convert to STEP"});
   const status = page.getByRole("status");

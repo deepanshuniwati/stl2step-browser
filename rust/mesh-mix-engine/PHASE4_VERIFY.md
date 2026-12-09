@@ -1,5 +1,11 @@
 # Phase 4 verification harness
 
+> **Historical record.** The native parity harness (`parity_cad.py`, the
+> `.venv`/desktop toolchain and its cached STEPs) was removed when this
+> repository became browser-only. The numbers below are the Phase 4
+> measurements; current browser tests are in `web/tests/` and
+> `web/README.md`.
+
 This is the test/report side of Phase 4. It does not change the conversion,
 the detectors or any library API. Its job is to make the native/Rust gap
 visible on the complex CAD suite and to fail when a change makes a part

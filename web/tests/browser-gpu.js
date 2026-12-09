@@ -1,7 +1,5 @@
 async (page) => {
   await page.goto("http://127.0.0.1:8765/web/");
-  const engine = page.getByLabel("Conversion engine");
-  if (await engine.isVisible()) await engine.selectOption("browser");
   await page.getByRole("button", {name: "Try sample block"}).click();
   await page.locator("#status").filter({hasText: /six planar faces/}).waitFor({timeout: 120_000});
   await page.waitForFunction(

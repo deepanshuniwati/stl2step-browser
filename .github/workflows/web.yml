@@ -1,0 +1,116 @@
+name: Browser build
+
+on:
+  push:
+    branches: ["main", "web/wasm-mvp"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: browser-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/mesh-mix-engine -> target
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Format
+        run: cargo fmt --manifest-path rust/mesh-mix-engine/Cargo.toml -- --check
+
+      - name: Rust tests
+        run: cargo test --release --manifest-path rust/mesh-mix-engine/Cargo.toml
+
+      - name: Install wasm-bindgen
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+      - name: Build browser Wasm
+        run: python web/build_rust.py
+
+      - name: Prepare test fixtures
+        run: python web/tests/prepare_fixtures.py
+
+      - name: Ensure Chrome
+        run: |
+          google-chrome --version || npx --yes playwright@1.55.0 install --with-deps chrome
+
+      - name: Start browser server
+        run: |
+          python web/serve.py > server.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/web/ >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat server.log
+          exit 1
+
+      - name: Browser acceptance
+        run: |
+          npx --yes --package @playwright/cli@0.1.25 playwright-cli -s=ci open http://127.0.0.1:8765/web/ --browser=chrome
+          for test in browser-flow browser-primitives browser-sweeps browser-cad-complex browser-judge browser-dense; do
+            npx --yes --package @playwright/cli@0.1.25 playwright-cli -s=ci run-code --filename "web/tests/$test.js"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-wasm
+          path: |
+            web/rust-engine/
+            web/gpu-engine/
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy browser app
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-wasm
+          path: web
+      - uses: actions/configure-pages@v5
+      - name: Assemble site
+        run: |
+          mkdir -p _site/web
+          cp web/index.html web/app.js web/style.css web/gpu-preview.js \
+             web/rust-engine.js web/rust-worker.js web/favicon.png _site/web/
+          cp -R web/rust-engine web/gpu-engine web/samples _site/web/
+          cp LICENSE NOTICE.md THIRD_PARTY_NOTICES.md _site/
+          printf '%s\n' '<!doctype html><meta http-equiv="refresh" content="0; url=./web/">' > _site/index.html
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

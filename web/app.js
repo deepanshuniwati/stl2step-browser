@@ -6,9 +6,6 @@ const sampleButton = document.querySelector("#sample");
 const cancelButton = document.querySelector("#cancel");
 const status = document.querySelector("#status");
 const download = document.querySelector("#download");
-const engineOptions = document.querySelector("#engine-options");
-const engineMode = document.querySelector("#engine-mode");
-const details = document.querySelector("#details");
 const maxBinaryStlBytes = 84 + 50 * 1_000_000;
 const format = new Intl.NumberFormat(undefined, {maximumFractionDigits: 6});
 
@@ -23,28 +20,11 @@ function ensureGpuPreview() {
   return gpuPreviewPromise;
 }
 
-const browserDetails = details.textContent;
-const desktopAvailable = fetch("../api/engine", {cache: "no-store"})
-  .then(async (response) => response.ok && (await response.json()).desktop === true)
-  .catch(() => false)
-  .then((available) => {
-    engineOptions.hidden = !available;
-    if (available) updateEngineDetails();
-    return available;
-  });
-
-function updateEngineDetails() {
-  details.textContent = engineMode.value === "desktop"
-    ? "Desktop Auto reconstruction · STL up to 50 MB · Files stay on this device"
-    : browserDetails;
-}
-
 function setBusy(busy) {
   picker.disabled = busy;
-  engineMode.disabled = busy;
   sampleButton.disabled = busy;
   convertButton.disabled = busy || !picker.files.length;
-  cancelButton.hidden = !busy || (engineMode.value === "desktop" && !engineOptions.hidden);
+  cancelButton.hidden = !busy;
 }
 
 function clearDownload() {
@@ -193,52 +173,6 @@ async function convertRust(bytes, token, hint = null) {
   }
 }
 
-async function convertDesktop(file) {
-  setStatus("Starting the desktop Auto engine…");
-  const response = await fetch("../api/convert", {
-    method: "POST",
-    headers: {"Content-Type": "application/octet-stream"},
-    body: file,
-  });
-  if (!response.ok) {
-    const failure = await response.json().catch(() => ({}));
-    throw new Error(failure.error || "The local desktop engine could not start.");
-  }
-  if (!response.headers.get("Content-Type")?.startsWith("application/x-ndjson")) {
-    throw new Error("The local desktop engine returned an unexpected response.");
-  }
-
-  const chunks = [];
-  let pending = "";
-  let metrics;
-  for await (const text of response.body.pipeThrough(new TextDecoderStream())) {
-    const lines = (pending + text).split("\n");
-    pending = lines.pop();
-    for (const line of lines) {
-      const event = JSON.parse(line);
-      if (event.type === "stage") setStatus(event.message);
-      if (event.type === "error") throw new Error(event.message);
-      if (event.type === "step") {
-        chunks.push(Uint8Array.from(atob(event.data), (byte) => byte.charCodeAt(0)));
-      }
-      if (event.type === "result") metrics = event.metrics;
-    }
-  }
-  if (!metrics || !chunks.length) {
-    throw new Error("The desktop engine did not finish sending the STEP file.");
-  }
-
-  const solidCount = format.format(metrics.solids ?? 0);
-  const faceCount = format.format(metrics.faces ?? 0);
-  const solidLabel = metrics.solids === 1 ? "solid" : "solids";
-  const faceLabel = metrics.faces === 1 ? "face" : "faces";
-  const clean = metrics.valid === true && metrics.checked && metrics.check_ok && metrics.solids > 0;
-  const summary = clean ? "Desktop Auto verified the STEP" : "Desktop Auto exported the STEP with validation warnings";
-  setStatus(`${summary}. ${solidCount} ${solidLabel} · ${faceCount} CAD ${faceLabel}.`);
-  window.meshMixLastResult = {mode: "desktop", metrics};
-  offerDownload(chunks);
-}
-
 function cancelCurrent() {
   runToken += 1;
   if (rustEngine) {
@@ -262,10 +196,6 @@ async function run(getFile) {
       throw new Error("Choose an STL with at most 1 million triangles (50 MB as binary STL).");
     }
     outputName = file.name.replace(/\.stl$/i, "") + ".step";
-    if (await desktopAvailable && engineMode.value === "desktop") {
-      await convertDesktop(file);
-      return;
-    }
     const bytes = await file.arrayBuffer();
     if (token !== runToken) return;
     const preview = await ensureGpuPreview();
@@ -290,12 +220,6 @@ async function run(getFile) {
     if (token === runToken) setBusy(false);
   }
 }
-
-engineMode.addEventListener("change", () => {
-  clearDownload();
-  updateEngineDetails();
-  setStatus(picker.files.length ? `Selected ${picker.files[0].name}.` : "Choose an STL or try the sample block.");
-});
 
 picker.addEventListener("change", () => {
   clearDownload();

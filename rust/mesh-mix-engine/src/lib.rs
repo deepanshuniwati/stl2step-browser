@@ -4,8 +4,8 @@
 //!
 //! The geometry kernel is `ogeom`, a pure-Rust B-rep kernel. Its
 //! `solid_from_mesh` recognises planes, cylinders, cones, spheres, tori,
-//! sweeps and fitted B-spline patches, which is the reverse-engineering step
-//! the desktop Python engine performs.
+//! sweeps and fitted B-spline patches, the reverse-engineering step this
+//! browser build needs.
 
 pub mod fidelity;
 mod repair;
