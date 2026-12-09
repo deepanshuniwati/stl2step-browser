@@ -10,6 +10,12 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # These majors need code migrations and GPU browser-test coverage first.
+    ignore:
+      - dependency-name: "wgpu"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "glam"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
