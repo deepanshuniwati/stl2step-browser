@@ -47,9 +47,9 @@ Every phase gate and every complex-CAD row passes.
 
 | Model | Faces | Volume (mm³) | Native | Browser |
 |---|---:|---:|---:|---:|
-| Bracket fillet network | **44** | 23,454.52 | 13.9 s | 55–59 s |
+| Bracket fillet network | **44** | 23,454.52 | 13.9 s | 55–63 s |
 | Plate / boss / bore tube | **13** | 9,728.05 | 0.8 s | 2.2 s |
-| Cam with rounded rim | **4** | 7,559.52 | 4.9 s | 8.8 s |
+| Cam with rounded rim | **4** | 7,559.52 | 4.9 s | 8.8–9.4 s |
 | Bevel gear with bore | **12** | 6,507.28 | 7.7 s | 13 s |
 | Enclosure | **52** | 16,410.18 | 17.1 s | — |
 | Ruled tapered boss | **11** | 4,292.09 | 0.7 s | 1.3 s |
