@@ -9,7 +9,7 @@ description = "WebGPU preview renderer and mesh preflight for Mesh Mix-S2C"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-wgpu = { version = "30", default-features = false, features = ["std", "webgpu", "wgsl"] }
+wgpu = { version = "31", default-features = false, features = ["std", "webgpu", "wgsl"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
