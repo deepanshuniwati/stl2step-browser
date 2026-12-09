@@ -6,6 +6,30 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+APP_FILES = {
+    "index.html", "app.js", "frame-guard.js", "style.css", "gpu-preview.js",
+    "rust-engine.js", "rust-worker.js", "favicon.png",
+}
+APP_DIRECTORIES = {"samples", "rust-engine", "gpu-engine", "tests"}
+PUBLIC_FILES = {"LICENSE", "NOTICE.md", "THIRD_PARTY_NOTICES.md", ".well-known/security.txt"}
+
+
+def public_path(rel):
+    """Only the browser app, its test inputs and legal files are served."""
+    if rel.as_posix() == "web":
+        return True
+    if rel.as_posix() in PUBLIC_FILES:
+        return True
+    parts = rel.parts
+    if len(parts) < 2:
+        return False
+    if parts[0] == "web":
+        if len(parts) == 2 and parts[1] in APP_FILES:
+            return True
+        return parts[1] in APP_DIRECTORIES
+    if parts[0] == "output" and parts[1] == "playwright":
+        return True
+    return parts[0] == "tests" and parts[1] == "models"
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -15,6 +39,24 @@ class Handler(SimpleHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(30)
         super().setup()
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header(
+            "Permissions-Policy",
+            "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        )
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
+            "style-src 'self'; img-src 'self' data:; font-src 'self'; "
+            "connect-src 'self'; worker-src 'self'; child-src 'self'; "
+            "media-src 'none'; object-src 'none'; frame-src 'none'; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        )
+        super().end_headers()
 
     def local_host(self):
         host = self.headers.get("Host")
@@ -33,6 +75,10 @@ class Handler(SimpleHTTPRequestHandler):
             return None
         target = Path(self.translate_path(self.path)).resolve()
         if not target.is_relative_to(ROOT):
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return None
+        rel = target.relative_to(ROOT)
+        if not public_path(rel):
             self.send_error(HTTPStatus.NOT_FOUND)
             return None
         if target.suffix == ".wasm":

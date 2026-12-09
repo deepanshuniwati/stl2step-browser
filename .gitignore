@@ -3,10 +3,11 @@
 .tools/
 __pycache__/
 *.pyc
+node_modules/
 
 # Local test/build output
 .pytest_cache/
-/output/playwright/
+/output/
 /tests/models/
 /tests/out/
 /tests/parts/

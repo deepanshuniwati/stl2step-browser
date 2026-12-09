@@ -64,6 +64,10 @@ Instructions for every coding session on this project, from its owner.
   `cargo test --release --manifest-path rust/mesh-mix-engine/Cargo.toml`
 - Format:
   `cargo fmt --manifest-path rust/mesh-mix-engine/Cargo.toml -- --check`
+- Install pinned build/test tools:
+  `npm ci`
+- Audit tools:
+  `npm audit --audit-level=high`
 - Build the browser Wasm:
   `python web/build_rust.py`
 - Prepare fixtures:
@@ -72,5 +76,8 @@ Instructions for every coding session on this project, from its owner.
   `python web/serve.py`
   then run the tests in `web/tests/browser-*.js` with the Playwright CLI
   (see `web/README.md`).
-- CI (`.github/workflows/web.yml`) builds the Wasm, runs the Rust and core
-  browser tests, and deploys the browser app to GitHub Pages.
+- Rust dependency audit:
+  `cargo audit --file rust/mesh-mix-engine/Cargo.lock`
+  and the same for `rust/mesh-mix-gpu/Cargo.lock`.
+- CI (`.github/workflows/web.yml`) builds the Wasm, audits dependencies,
+  runs the Rust and core browser tests, and deploys to GitHub Pages.

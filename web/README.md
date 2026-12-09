@@ -15,12 +15,14 @@ Requirements:
 - Rust stable 1.90 or newer;
 - the `wasm32-unknown-unknown` target;
 - `wasm-bindgen-cli` 0.2.130 (matching `rust/mesh-mix-engine/Cargo.lock`);
+- Node.js 22/npm for the pinned test tools and optional `wasm-opt`;
 - optional: `wasm-opt` from binaryen, which shrinks the release Wasm from
   about 10.9 MB (names stripped) to about 10.1 MB.
 
 ```powershell
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+npm ci                                   # pinned binaryen and Playwright
 python web/build_rust.py                 # release; wasm-opt if installed
 python web/build_rust.py --profile fast  # fast local builds, no wasm-opt
 ```
@@ -28,9 +30,9 @@ python web/build_rust.py --profile fast  # fast local builds, no wasm-opt
 `web/build_rust.py` builds only the library for `wasm32`; the native
 `mm-convert`, `judge` and research bins are not compiled, which cuts an
 incremental Wasm build from about 110 s to about 14 s. The release output is
-post-processed with `wasm-opt -O3` when binaryen is on `PATH` (or available
-through `npx`), otherwise the wasm-bindgen name section is stripped. A
-release build also writes `.wasm.gz` for the local server; a `.wasm.br` is
+post-processed with the pinned `wasm-opt -O3` from `node_modules` when
+binaryen is installed, otherwise the wasm-bindgen name section is stripped.
+A release build also writes `.wasm.gz` for the local server; a `.wasm.br` is
 written when Python's `brotli` module is installed.
 
 `--profile fast` inherits the release profile with `opt-level = 2`, no LTO
@@ -70,12 +72,14 @@ browser tests. The 48 MB dense block is generated locally, not tracked.
 
 ## Browser acceptance tests
 
-Start the server above, install a Chrome/Chromium browser for Playwright, then:
+Start the server above, install the pinned tools and a Chrome/Chromium
+browser, then:
 
 ```powershell
-npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=browser open http://127.0.0.1:8765/web/ --browser=chrome
-npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=browser run-code --filename web/tests/browser-flow.js
-npx.cmd --yes --package @playwright/cli@0.1.25 playwright-cli -s=browser run-code --filename web/tests/browser-cad-complex.js
+npm ci
+npx.cmd playwright-cli -s=browser open http://127.0.0.1:8765/web/ --browser=chrome
+npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-flow.js
+npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-cad-complex.js
 ```
 
 | Test | What it checks |
@@ -103,15 +107,15 @@ longest cases. WebGPU tests need a browser/GPU that supports WebGPU; the
 fallback test does not.
 
 The GitHub workflow runs the Rust tests, builds the Wasm, prepares fixtures
-and runs the core browser tests. It deploys the app to GitHub Pages on `main`
-or through a manual workflow run.
+and runs the core browser tests. It deploys the app to GitHub Pages from
+`main`; use a manual workflow run on `main` to redeploy.
 
 ## Performance
 
 The current measurements are in
 [`PERF.md`](../rust/mesh-mix-engine/PERF.md):
 
-- engine Wasm **10.10 MB** raw / **3.77 MB gzip**; GPU preview **0.23 MB**;
+- engine Wasm **10.10 MB** raw / **3.76 MB gzip**; GPU preview **0.23 MB**;
 - incremental library build **14 s** (was 110 s with native bins);
 - fast-profile rebuild **4.9 s**;
 - cam **4.9 s** native / **8.8 s** browser, 4 faces;

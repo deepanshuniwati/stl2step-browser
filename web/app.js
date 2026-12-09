@@ -1,4 +1,4 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=31";
+import {setupGpuPreview} from "./gpu-preview.js?v=32";
 
 const picker = document.querySelector("#stl");
 const convertButton = document.querySelector("#convert");
@@ -146,7 +146,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=31");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=32");
   rustEngine ??= takeIdleEngine();
   try {
     const timeout = rustTimeout(bytes);

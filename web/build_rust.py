@@ -39,12 +39,16 @@ def target_wasm(crate, profile):
 
 def wasm_opt_command():
     """The wasm-opt command, or None when binaryen is not installed."""
+    for name in ("wasm-opt.exe", "wasm-opt.cmd", "wasm-opt"):
+        local = ROOT / "node_modules" / ".bin" / name
+        if local.is_file():
+            return [str(local)]
     direct = shutil.which("wasm-opt")
     if direct:
         return [direct]
     npx = shutil.which("npx") or shutil.which("npx.cmd")
     if npx:
-        return [npx, "--yes", "--package", "binaryen", "wasm-opt"]
+        return [npx, "--yes", "--package", "binaryen@132.0.0", "wasm-opt"]
     return None
 
 

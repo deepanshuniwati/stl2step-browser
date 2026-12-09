@@ -111,7 +111,7 @@ the phase tables above.
 | Complex browser suite | **9/9 models pass** |
 | Full browser suite, documented static server | **17/17 pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **10.10 MB** raw · **3.77 MB gzip** · cache `?v=31` |
+| Engine Wasm | **10.10 MB** raw · **3.76 MB gzip** · cache `?v=32` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |
@@ -148,6 +148,7 @@ Requirements: Rust 1.90+, the `wasm32-unknown-unknown` target,
 ```powershell
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+npm ci                                   # pinned wasm-opt and test tools
 
 python web/build_rust.py                 # release + wasm-opt + gzip
 python web/build_rust.py --profile fast  # fast local iteration
@@ -180,6 +181,12 @@ Deeper notes: [`PROFILE.md`](rust/mesh-mix-engine/PROFILE.md),
 [`ROUNDS.md`](rust/mesh-mix-engine/ROUNDS.md),
 [`SWEEP.md`](rust/mesh-mix-engine/SWEEP.md) and
 [`TUBE_CAM.md`](rust/mesh-mix-engine/TUBE_CAM.md).
+
+## Security
+
+Report vulnerabilities privately through the GitHub security advisory link in
+[`SECURITY.md`](SECURITY.md). The app is static and client-side; files are not
+uploaded. The repository runs `cargo audit`, `npm audit` and CodeQL in CI.
 
 ## License and credits
 

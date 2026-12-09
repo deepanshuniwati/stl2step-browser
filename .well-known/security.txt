@@ -1,0 +1,5 @@
+Contact: https://github.com/deepanshuniwati/mesh-mix-s2c-web/security/advisories/new
+Expires: 2027-12-31T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://deepanshuniwati.github.io/mesh-mix-s2c-web/.well-known/security.txt
+Policy: https://github.com/deepanshuniwati/mesh-mix-s2c-web/blob/main/SECURITY.md
