@@ -82,9 +82,47 @@ class Handler(SimpleHTTPRequestHandler):
                     or (parent == "web/runtime" and rel.suffix in (".mjs", ".wasm", ".zip", ".json", ".whl"))
                     or (parent == "web/rust-engine" and rel.suffix in (".js", ".wasm", ".d.ts"))
                     or (parent == "web/gpu-engine" and rel.suffix in (".js", ".wasm", ".d.ts"))):
+                if rel.suffix == ".wasm":
+                    return self.send_wasm(target)
                 return super().send_head()
         self.send_error(HTTPStatus.NOT_FOUND)
         return None
+
+    def send_wasm(self, target):
+        """Serve the precompressed wasm when the client accepts it."""
+        accept = self.headers.get("Accept-Encoding", "").lower()
+        chosen = None
+        if "br" in accept:
+            candidate = target.with_name(target.name + ".br")
+            if candidate.is_file():
+                chosen = (candidate, "br")
+        if chosen is None and "gzip" in accept:
+            candidate = target.with_name(target.name + ".gz")
+            if candidate.is_file():
+                chosen = (candidate, "gzip")
+        path, encoding = chosen if chosen is not None else (target, None)
+        try:
+            modified = path.stat().st_mtime
+            stream = path.open("rb")
+        except OSError:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return None
+        if self.headers.get("If-Modified-Since") == self.date_time_string(modified):
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
+            stream.close()
+            return None
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/wasm")
+        if encoding is not None:
+            self.send_header("Content-Encoding", encoding)
+            self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Last-Modified", self.date_time_string(modified))
+        self.send_header("Cache-Control", "public, max-age=0, must-revalidate")
+        self.end_headers()
+        return stream
 
     def list_directory(self, path):
         self.send_error(HTTPStatus.NOT_FOUND)

@@ -14,7 +14,7 @@ Browser: `mm-convert` release binary on the same STL. Times are wall clock.
 | Model | Native faces | Native time | Rust faces | Rust time | Rust judge |
 |---|---:|---:|---:|---:|---|
 | `cad_bracket_fillets` | 44 | 64.4 s | 487 | 11.8 s | pass |
-| `cad_cam_fillet` | 82 | 289.2 s | **4** | 7.8 s | pass (`cam` fast path) |
+| `cad_cam_fillet` | 82 | 289.2 s | **4** | 4.9 s | pass (`cam` fast path) |
 | `cad_tube_fillet` | 16 | 190.1 s | 941 | 35.5 s | pass |
 | `cad_tapered_boss` | 11 | 149.2 s | **11** | 0.7 s | pass (`loft` fast path) |
 | `cad_enclosure_shell` | 52 | 17.1 s | 57 → **52** | 1.0 s → 4.5 s | **fail → pass** (fixed; see `ENCLOSURE.md`) |
@@ -101,7 +101,7 @@ Face-type comparison:
     wall from the mesh. The round is swept as a quarter-circle pipe along
     the rim's inward offset spine, and the top rim is the inset loop. Result:
     **4 faces** (2 plane, 2 B-spline), **7,559.52 mm³** vs native 7,568.0
-    (−0.11%), both judges and OCP valid, **7.8 s** against a 289 s native
+    (−0.11%), both judges and OCP valid, **4.9 s native / 8.8 s browser** against a 289 s native
     baseline (82 faces). OpenCASCADE's fixed-order volume rule reports
     7,330.35 mm³ on the periodic caps; the adaptive rule used by the native
     pipeline reports 7,559.44 mm³.

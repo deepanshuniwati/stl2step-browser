@@ -18,7 +18,7 @@ path.
 | Fixture | Generic detector? | Result |
 |---|---|---|
 | `cad_tube_fillet` | **Yes — GO** | 13 faces, 9,728.053 mm³, OCP valid, both judges pass, 0.8 s |
-| `cad_cam_fillet` | **Yes — GO** | 4 faces, 7,559.523 mm³, OCP valid, both judges pass, 7.8 s |
+| `cad_cam_fillet` | **Yes — GO** | 4 faces, 7,559.523 mm³, OCP valid, both judges pass, 4.9 s native / 8.8 s browser |
 
 Both are exact constructions from the mesh, not sampled approximations.
 
@@ -107,8 +107,9 @@ still checked to reach the tangent circle.
 - Native judge: `ok: true`, p99 0.013378, max 0.017911, within 1.0,
   wrong_way 0.
 - OCP: one valid solid, 4 faces (2 plane, 2 B-spline), 6 edges.
-- Time **7.8 s** native (`mm-convert`), **12.7 s** in the browser; the
-  previous native baseline was 289 s.
+- Time **4.9 s** native (`mm-convert`), **8.8 s** in the browser; the
+  previous native baseline was 289 s. The swept pipe is built at 5e-4
+  tolerance; 1e-4 costs about 4 s more and 1e-3 leaves the shell unclosed.
 
 ### How it is built
 

@@ -227,7 +227,7 @@ faces, the tapered boss 11, the tube 13, the bevel gear 12 with no native
 face count (native times out), and the cam **4** faces. The cam was fixed by
 the generic detector in `src/shapes/cam.rs`: 4 faces (2 plane, 2 B-spline),
 7,559.52 mm³ against native 7,568.0 (−0.11%), both judges and OCP valid,
-7.8 s against the 289 s native baseline. OpenCASCADE's fixed-order volume
+4.9 s native / 8.8 s browser against the 289 s native baseline. OpenCASCADE's fixed-order volume
 rule reads 7,330.35 mm³ on the periodic caps; the adaptive rule used by the
 native pipeline reads 7,559.44 mm³.
 
@@ -288,7 +288,7 @@ native judge also passes all four required browser STEPs (`ok=true`,
   out. See `PHASE4.md`.
 - `cad_cam_fillet` was fixed after this baseline by the four-face `cam`
   detector: 4 faces (2 plane, 2 B-spline), 7,559.52 mm³ against native
-  7,568.0, both judges and OCP valid, 7.8 s. See `PHASE4.md`.
+  7,568.0, both judges and OCP valid, 4.9 s native / 8.8 s browser. See `PHASE4.md`.
 - The raw STL winding is now oriented before judging, and `judge.exe` repairs
   open STLs first, so `cad_hollow_sphere` and the enclosure no longer get the
   pessimistic wrong-way or raw-mesh distances.

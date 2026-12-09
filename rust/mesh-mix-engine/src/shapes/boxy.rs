@@ -1,9 +1,11 @@
 //! Detect a single closed rectangular box.
 //!
-//! A box is exactly eight corners, twelve triangles and six planes. The
-//! detector checks that structure rather than fitting a box to whatever is
-//! there: a mesh with rounded or chamfered edges, a hole, or a different
-//! triangulation is left to the general recognizer.
+//! The exact form is eight corners, twelve triangles and six planes. That is
+//! checked first; a dense triangulation of the same six planes (a CAD export
+//! or a scanned box) is accepted by a second pass that verifies every
+//! triangle lies on one of the planes and every face's triangles cover its
+//! rectangle. A mesh with rounded or chamfered edges, a hole, or any normal
+//! off the three axes is left to the general recognizer.
 
 use std::collections::HashMap;
 
@@ -50,8 +52,11 @@ pub(crate) fn detect(
     mesh: &Triangulation,
     tol: Tolerances,
 ) -> Option<(ShapeKind, Document, MeshSolid)> {
-    if !mesh.is_closed() || mesh.triangles.len() != TRIANGLE_COUNT {
+    if !mesh.is_closed() {
         return None;
+    }
+    if mesh.triangles.len() != TRIANGLE_COUNT {
+        return detect_dense(mesh, tol);
     }
 
     let diagonal = diagonal(mesh)?;
@@ -102,6 +107,181 @@ pub(crate) fn detect(
         + axes[2].vector() * low[2];
     let frame = Frame::from_axes(origin, axes[0], axes[1], axes[2], tol).ok()?;
 
+    let mut document = Document::new();
+    let built = make_box(
+        document.model_mut(),
+        frame,
+        (extents[0], extents[1], extents[2]),
+        tol,
+    )
+    .ok()?;
+    let (document, solid) = wrap(document, built.shape, mesh.triangles.len(), FACE_COUNT, 0);
+    Some(("box", document, solid))
+}
+
+/// A box tessellated into many coplanar triangles. The exact eight-corner
+/// path above only takes the twelve-triangle representation; a dense export
+/// can have thousands of triangles on the same six planes.
+fn detect_dense(mesh: &Triangulation, tol: Tolerances) -> Option<(ShapeKind, Document, MeshSolid)> {
+    if mesh.triangles.len() < TRIANGLE_COUNT {
+        return None;
+    }
+    let diagonal = diagonal(mesh)?;
+    let length_tol = (diagonal * LENGTH_TOLERANCE).max(tol.confusion() * 100.0);
+    if !length_tol.is_finite() || length_tol <= 0.0 {
+        return None;
+    }
+
+    // The largest triangle fixes the first axis; the largest triangle square
+    // to it fixes the second, and the third follows.
+    let mut first: Option<(Vector, f64)> = None;
+    for triangle in &mesh.triangles {
+        let [a, b, c] = triangle.map(|index| mesh.positions[index as usize]);
+        let cross = (b - a).cross(c - a);
+        let magnitude = cross.magnitude();
+        if !magnitude.is_finite() {
+            return None;
+        }
+        if magnitude <= 0.0 {
+            continue;
+        }
+        let area = magnitude * 0.5;
+        if first.is_none_or(|(_, best)| area > best) {
+            first = Some((cross / magnitude, area));
+        }
+    }
+    let first_normal = first?.0;
+
+    let mut second: Option<(Vector, f64)> = None;
+    for triangle in &mesh.triangles {
+        let [a, b, c] = triangle.map(|index| mesh.positions[index as usize]);
+        let cross = (b - a).cross(c - a);
+        let magnitude = cross.magnitude();
+        if !magnitude.is_finite() {
+            return None;
+        }
+        if magnitude <= 0.0 {
+            continue;
+        }
+        let normal = cross / magnitude;
+        if normal.dot(first_normal).abs() >= 0.5 {
+            continue;
+        }
+        let area = magnitude * 0.5;
+        if second.is_none_or(|(_, best)| area > best) {
+            second = Some((normal, area));
+        }
+    }
+    let second_normal = second?.0;
+
+    let first = Direction::new(first_normal, tol).ok()?;
+    let second = Direction::new(
+        second_normal - first.vector() * first.dot_vector(second_normal),
+        tol,
+    )
+    .ok()?;
+    let third = Direction::new(first.cross_vector(second), tol).ok()?;
+    let axes = [first, second, third];
+
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for point in &mesh.positions {
+        for axis in 0..3 {
+            let at = axes[axis].dot_vector(point.to_vector());
+            low[axis] = low[axis].min(at);
+            high[axis] = high[axis].max(at);
+        }
+    }
+    let extents = [high[0] - low[0], high[1] - low[1], high[2] - low[2]];
+    if extents
+        .iter()
+        .any(|value| !value.is_finite() || *value <= length_tol * 10.0)
+    {
+        return None;
+    }
+
+    let winding = if mesh.volume() >= 0.0 { 1.0 } else { -1.0 };
+    let cos_tolerance = 1.0 - 0.5 * ANGULAR_TOLERANCE * ANGULAR_TOLERANCE;
+    let mut areas = [0.0_f64; FACE_COUNT];
+    let mut counts = [0usize; FACE_COUNT];
+    for triangle in &mesh.triangles {
+        let [a, b, c] = triangle.map(|index| mesh.positions[index as usize]);
+        let cross = (b - a).cross(c - a);
+        let magnitude = cross.magnitude();
+        if !magnitude.is_finite() || magnitude <= 0.0 {
+            return None;
+        }
+        let normal = cross / magnitude;
+        let area = magnitude * 0.5;
+        let dots = [
+            axes[0].dot_vector(normal),
+            axes[1].dot_vector(normal),
+            axes[2].dot_vector(normal),
+        ];
+        let mut axis = 0;
+        for candidate in 1..3 {
+            if dots[candidate].abs() > dots[axis].abs() {
+                axis = candidate;
+            }
+        }
+        if dots[axis].abs() < cos_tolerance {
+            return None;
+        }
+        for other in 0..3 {
+            if other != axis && dots[other].abs() > ANGULAR_TOLERANCE {
+                return None;
+            }
+        }
+        let outward = dots[axis] * winding;
+        let slot = axis * 2 + usize::from(outward < 0.0);
+        let plane = if outward > 0.0 { high[axis] } else { low[axis] };
+        let (u, v) = match axis {
+            0 => (1, 2),
+            1 => (2, 0),
+            _ => (0, 1),
+        };
+        for point in [a, b, c] {
+            let at = axes[axis].dot_vector(point.to_vector());
+            if (at - plane).abs() > length_tol {
+                return None;
+            }
+            for other in [u, v] {
+                let along = axes[other].dot_vector(point.to_vector());
+                if along < low[other] - length_tol || along > high[other] + length_tol {
+                    return None;
+                }
+            }
+        }
+        areas[slot] += area;
+        counts[slot] += 1;
+    }
+    if counts.iter().any(|&count| count == 0) {
+        return None;
+    }
+    for axis in 0..3 {
+        let (u, v) = match axis {
+            0 => (1, 2),
+            1 => (2, 0),
+            _ => (0, 1),
+        };
+        let expected = extents[u] * extents[v];
+        let tolerance = expected * 1e-9 + length_tol * (extents[u] + extents[v]) * 4.0;
+        for sign in 0..2 {
+            let slot = axis * 2 + sign;
+            if (areas[slot] - expected).abs() > tolerance {
+                return None;
+            }
+        }
+    }
+    if !volume_matches(mesh, extents, length_tol) {
+        return None;
+    }
+
+    let origin = Point::ORIGIN
+        + axes[0].vector() * low[0]
+        + axes[1].vector() * low[1]
+        + axes[2].vector() * low[2];
+    let frame = Frame::from_axes(origin, axes[0], axes[1], axes[2], tol).ok()?;
     let mut document = Document::new();
     let built = make_box(
         document.model_mut(),
@@ -431,6 +611,78 @@ mod tests {
 
     fn box_mesh(frame: Frame, size: (f64, f64, f64)) -> Triangulation {
         mesh_of(|model| make_box(model, frame, size, tol()).unwrap())
+    }
+
+    /// The twelve-triangle box with every face split into a grid, to stand
+    /// in for a dense export of the same six planes.
+    fn dense_box_mesh(frame: Frame) -> Triangulation {
+        let mesh = box_mesh(frame, (40.0, 30.0, 20.0));
+        let steps = 4usize;
+        let mut positions = Vec::new();
+        let mut triangles = Vec::new();
+        for triangle in &mesh.triangles {
+            let [a, b, c] = triangle.map(|index| mesh.positions[index as usize]);
+            let mut ids = vec![vec![0u32; steps + 1]; steps + 1];
+            for i in 0..=steps {
+                for j in 0..=(steps - i) {
+                    #[allow(clippy::cast_precision_loss)]
+                    let along_b = i as f64 / steps as f64;
+                    #[allow(clippy::cast_precision_loss)]
+                    let along_c = j as f64 / steps as f64;
+                    let point = a + (b - a) * along_b + (c - a) * along_c;
+                    ids[i][j] = positions.len() as u32;
+                    positions.push(point);
+                }
+            }
+            for i in 0..steps {
+                for j in 0..=(steps - i) {
+                    if i + j < steps {
+                        triangles.push([ids[i][j], ids[i + 1][j], ids[i][j + 1]]);
+                    }
+                    if i + j + 1 < steps {
+                        triangles.push([ids[i + 1][j], ids[i + 1][j + 1], ids[i][j + 1]]);
+                    }
+                }
+            }
+        }
+        Triangulation {
+            positions,
+            triangles,
+            ..Triangulation::default()
+        }
+        .welded(tol())
+    }
+
+    #[test]
+    fn detects_a_dense_box() {
+        let mesh = dense_box_mesh(Frame::WORLD);
+        assert!(mesh.triangles.len() > TRIANGLE_COUNT);
+        let (kind, document, solid) = detect(&mesh, tol()).expect("dense box is detected");
+        assert_eq!(kind, "box");
+        assert_eq!(solid.report.faces, 6);
+        assert_eq!(solid.report.triangles, mesh.triangles.len());
+        let mass = volume_properties(document.model(), &solid.shape, Deflection::default(), tol())
+            .unwrap()
+            .mass;
+        assert!((mass - 24_000.0).abs() < 1e-6, "{mass}");
+    }
+
+    #[test]
+    fn detects_a_rotated_dense_box() {
+        let z = Direction::from_coords(1.0, 2.0, 3.0, tol()).unwrap();
+        let frame = Frame::new(Point::new(7.0, -4.0, 3.0), z, Direction::X, tol()).unwrap();
+        let mesh = dense_box_mesh(frame);
+        let (kind, _document, solid) = detect(&mesh, tol()).expect("rotated dense box");
+        assert_eq!(kind, "box");
+        assert_eq!(solid.report.faces, 6);
+        assert_eq!(solid.report.triangles, mesh.triangles.len());
+    }
+
+    #[test]
+    fn a_dense_box_with_a_missing_triangle_is_not_a_box() {
+        let mut mesh = dense_box_mesh(Frame::WORLD);
+        mesh.triangles.pop();
+        assert!(detect(&mesh, tol()).is_none());
     }
 
     fn assert_built_box(mesh: &Triangulation, volume: f64) {

@@ -8,13 +8,13 @@ Date: 2026-12-08. Worktree: `phase4-sweep`. Probe: `src/bin/sweep_probe.rs`
 | Fixture | Exact swept fillet now? | Measured result | Verdict |
 |---|---|---|---|
 | `cad_tube_fillet` | **Yes**, with public `fillet_faces` plus an assembly of the base solid | 13 faces, 9728.297 mm³, both judges pass, OCP reads 9728.298 mm³, 0.70 s geometry | **GO** |
-| `cad_cam_fillet` | **Yes**, as a closed quarter-round pipe shell plus a four-face assembly | 4 faces, 7,559.523 mm³, both judges pass, OCP valid, adaptive 7,559.44 mm³, 7.8 s | **GO** |
+| `cad_cam_fillet` | **Yes**, as a closed quarter-round pipe shell plus a four-face assembly | 4 faces, 7,559.523 mm³, both judges pass, OCP valid, adaptive 7,559.44 mm³, 4.9 s native / 8.8 s browser | **GO** |
 
 Postscript: the generic detectors in `src/shapes/tube.rs` and
 `src/shapes/cam.rs` now read the plate/boss/bore/joint and the
 cap/profile/wall/fillet from the mesh alone. The tube is built in **13
 faces**, 9,728.053 mm3, 0.8 s, both judges and OCP pass. The cam is built
-in **4 faces**, 7,559.523 mm3, 7.8 s, both judges and OCP pass; the 35-face
+in **4 faces**, 7,559.523 mm3, 4.9 s native / 8.8 s browser, both judges and OCP pass; the 35-face
 sampled loft was not shipped. The cam's exact STEP reads back correctly
 under the native pipeline's adaptive volume rule (7,559.44 mm3);
 OpenCASCADE's fixed-order rule reports 7,330.35 mm3 on the periodic caps,
@@ -192,7 +192,7 @@ turned over while its boundary wires stay in the wedge's sense, the wall is
 restated as a NURBS patch, and the no-area-floor cap grouping keeps the
 cam's tiny bottom slivers. The exported STEP now reads back correctly under
 the native pipeline's adaptive rule: **4 faces**, **7,559.523 mm³** in
-memory, **7,559.442 mm³** adaptive, both judges and OCP valid, 7.8 s.
+memory, **7,559.442 mm³** adaptive, both judges and OCP valid, 4.9 s native / 8.8 s browser.
 OpenCASCADE's fixed-order rule still reports 7,330.346 mm³ on the periodic
 caps; that is the same reader limitation as the bevel gear, not a wrong
 solid. The notes below record the earlier blocked routes.
@@ -270,7 +270,7 @@ height; the probe uses the known cam orientation.
 2. **Cam exact — go now.** The production route is the four-face assembly:
    bottom plane, NURBS wall, swept quarter-round pipe along the offset spine,
    and inset top. It matches native within 0.11% volume with 4 faces, passes
-   both judges and OCP, and runs in 7.8 s. The earlier closed-edge fillet
+   both judges and OCP, and runs in 4.9 s native / 8.8 s browser. The earlier closed-edge fillet
    blockers are sidestepped rather than fixed; the kernel features below are
    still the clean general solution for arbitrary closed edges.
 3. **Cam approximate — no longer needed.** The 35-face loft was measured

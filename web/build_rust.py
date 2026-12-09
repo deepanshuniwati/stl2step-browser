@@ -2,8 +2,16 @@
 
 Requires Rust with the wasm32-unknown-unknown target and wasm-bindgen-cli
 matching the wasm-bindgen version in the crates' Cargo.lock files.
+
+The engine is built as a library only: its native bins (mm-convert, judge
+and the research probes) cannot run on wasm and only add link time. A release
+build is post-processed with wasm-opt when it is available (binaryen); the
+name section is stripped even without it. The wasm is precompressed for the
+local server, which serves the .br/.gz copy when the browser accepts it.
 """
 
+import argparse
+import gzip
 import shutil
 import subprocess
 import sys
@@ -12,11 +20,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CRATE = ROOT / "rust" / "mesh-mix-engine"
 OUT = ROOT / "web" / "rust-engine"
-WASM = CRATE / "target" / "wasm32-unknown-unknown" / "release" / "mesh_mix_engine.wasm"
 GPU_CRATE = ROOT / "rust" / "mesh-mix-gpu"
 GPU_OUT = ROOT / "web" / "gpu-engine"
-GPU_WASM = GPU_CRATE / "target" / "wasm32-unknown-unknown" / "release" / "mesh_mix_gpu.wasm"
 EXPECTED_BINDGEN = "0.2.130"
+PROFILES = ("release", "fast")
 
 
 def run(command):
@@ -24,17 +31,125 @@ def run(command):
     subprocess.run(command, cwd=ROOT, check=True)
 
 
-def build(manifest, wasm, out, name):
-    run(["cargo", "build", "--release", "--target", "wasm32-unknown-unknown",
-         "--manifest-path", str(manifest)])
+def target_wasm(crate, profile):
+    return crate / "target" / "wasm32-unknown-unknown" / profile / (
+        "mesh_mix_engine.wasm" if crate == CRATE else "mesh_mix_gpu.wasm"
+    )
+
+
+def wasm_opt_command():
+    """The wasm-opt command, or None when binaryen is not installed."""
+    direct = shutil.which("wasm-opt")
+    if direct:
+        return [direct]
+    npx = shutil.which("npx") or shutil.which("npx.cmd")
+    if npx:
+        return [npx, "--yes", "--package", "binaryen", "wasm-opt"]
+    return None
+
+
+def strip_name_section(path):
+    """Remove the wasm ``name`` custom section without touching any code."""
+    data = path.read_bytes()
+    if len(data) < 8 or data[:4] != b"\0asm":
+        return
+    out = bytearray(data[:8])
+    pos = 8
+
+    def read_leb(pos):
+        value = 0
+        shift = 0
+        while True:
+            byte = data[pos]
+            pos += 1
+            value |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                return value, pos
+            shift += 7
+
+    removed = 0
+    while pos < len(data):
+        start = pos
+        section = data[pos]
+        pos += 1
+        size, pos = read_leb(pos)
+        payload = pos
+        end = payload + size
+        keep = True
+        if section == 0:
+            name_len, name_start = read_leb(payload)
+            name = data[name_start:name_start + name_len]
+            if name == b"name":
+                keep = False
+                removed += size + (payload - start)
+        if keep:
+            out.extend(data[start:end])
+        pos = end
+    if removed:
+        path.write_bytes(out)
+        print(f"  stripped {removed:,} bytes of wasm names")
+
+
+def optimize(path, enabled):
+    """Run wasm-opt -O3, falling back to a name-only strip."""
+    if not enabled:
+        return
+    command = wasm_opt_command()
+    if command is None:
+        print("  wasm-opt not found; stripping names only", flush=True)
+        strip_name_section(path)
+        return
+    temporary = path.with_name(path.name + ".opt")
+    try:
+        run(command + ["-O3", str(path), "-o", str(temporary)])
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"  wasm-opt failed ({error}); stripping names only", flush=True)
+        temporary.unlink(missing_ok=True)
+        strip_name_section(path)
+        return
+    temporary.replace(path)
+
+
+def compress(path, enabled):
+    """Write .gz and, when the brotli module is installed, .br copies."""
+    if not enabled or not path.is_file():
+        return
+    data = path.read_bytes()
+    gz = path.with_name(path.name + ".gz")
+    gz.write_bytes(gzip.compress(data, compresslevel=9, mtime=0))
+    print(f"  gzip {gz.name}: {gz.stat().st_size:,} bytes")
+    try:
+        import brotli
+    except ImportError:
+        return
+    br = path.with_name(path.name + ".br")
+    br.write_bytes(brotli.compress(data, quality=11))
+    print(f"  brotli {br.name}: {br.stat().st_size:,} bytes")
+
+
+def build(crate, out, name, profile, optimize_wasm, compress_wasm):
+    wasm = target_wasm(crate, profile)
+    run(["cargo", "build", "--lib", "--profile", profile,
+         "--target", "wasm32-unknown-unknown",
+         "--manifest-path", str(crate / "Cargo.toml")])
     out.mkdir(parents=True, exist_ok=True)
     run(["wasm-bindgen", "--target", "web", "--out-dir", str(out),
          "--out-name", name, str(wasm)])
-    size = (out / f"{name}_bg.wasm").stat().st_size
-    print(f"Built {out / (name + '_bg.wasm')} ({size:,} bytes).")
+    built = out / f"{name}_bg.wasm"
+    optimize(built, optimize_wasm)
+    compress(built, compress_wasm)
+    print(f"Built {built} ({built.stat().st_size:,} bytes).")
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=PROFILES, default="release",
+                        help="release for shipping; fast for local iteration")
+    parser.add_argument("--no-opt", action="store_true",
+                        help="skip wasm-opt and the name strip")
+    parser.add_argument("--no-compress", action="store_true",
+                        help="skip the .br/.gz copies")
+    args = parser.parse_args()
     for tool in ("cargo", "wasm-bindgen"):
         if shutil.which(tool) is None:
             sys.exit(f"{tool} is not on PATH. Install Rust, the wasm32 target and wasm-bindgen-cli.")
@@ -44,8 +159,11 @@ def main():
         version = ""
     if EXPECTED_BINDGEN not in version:
         print(f"warning: wasm-bindgen is {version!r}; Cargo.lock pins {EXPECTED_BINDGEN}.", flush=True)
-    build(CRATE / "Cargo.toml", WASM, OUT, "mesh_mix_engine")
-    build(GPU_CRATE / "Cargo.toml", GPU_WASM, GPU_OUT, "mesh_mix_gpu")
+    release = args.profile == "release"
+    optimize_wasm = release and not args.no_opt
+    compress_wasm = release and not args.no_compress
+    build(CRATE, OUT, "mesh_mix_engine", args.profile, optimize_wasm, compress_wasm)
+    build(GPU_CRATE, GPU_OUT, "mesh_mix_gpu", args.profile, optimize_wasm, compress_wasm)
 
 
 if __name__ == "__main__":

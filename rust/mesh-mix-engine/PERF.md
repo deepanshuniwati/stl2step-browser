@@ -1,0 +1,127 @@
+# Engine performance and Wasm size
+
+Measurements on 2026-12-08, release profile, Windows, Rust 1.100.1,
+wasm-bindgen 0.2.130, binaryen 132. Browser timings are Chrome through the
+Playwright CLI; native timings are `mm-convert` on the same files.
+
+## Build time
+
+| Build | Time |
+|---|---:|
+| Clean Wasm build, all Cargo targets (fresh target dir) | **5m 14s** |
+| Incremental engine rebuild, `--lib` only | **14s** |
+| Same rebuild, without `--lib` (six native bins linked for wasm) | **110s** |
+| Longest single dependency (`ogeom-fillet`) | **147s** |
+
+The Wasm build only needs the library. `web/build_rust.py` now passes
+`--lib`, so the native `mm-convert`, `judge` and research probes are not
+compiled or linked for `wasm32`. The dependency build is the remaining floor;
+`ogeom-fillet` is the critical path.
+
+`--profile fast` (opt-level 2, no LTO, 16 codegen units, incremental) is for
+local iteration. Release keeps opt-level 3, thin LTO and one codegen unit.
+
+## Wasm size and transfer
+
+| File | Before | After |
+|---|---:|---:|
+| Engine Wasm | 12,565,851 B | **10,096,624 B** (−19.7%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,768,451 B** (−4.7%) |
+| GPU preview Wasm | 427,252 B | **233,236 B** |
+| GPU preview, gzip | — | **97,594 B** |
+
+The before file had 10.62 MB of code, 1.63 MB of function names and 0.30 MB
+of data. `wasm-opt -O3` removes the names and tightens the code; `-Oz` is
+only 0.09 MB smaller and was slower in the browser runs. The name-only strip
+fallback (no binaryen) leaves the engine at about 10.9 MB.
+
+Gzip dominates the transfer result: stripping names saves a lot of raw bytes
+but compresses away to about 0.19 MB over the wire. If a host serves the Wasm
+raw, `wasm-opt` saves the full 2.47 MB; if it serves gzip/brotli, the larger
+win is enabling compression at all (12.6 MB → 3.8 MB).
+
+`web/build_rust.py` writes `.wasm.gz` and, when Python's `brotli` module is
+present, `.wasm.br`. `web/serve.py` chooses `.br`/`.gz` from
+`Accept-Encoding`, sends `application/wasm`, `Content-Encoding`, `Vary` and
+a revalidating cache header. A production static host should do the same.
+
+## Conversion runtime
+
+### Cam
+
+The cam fast path spent 6.5 s of its 7.8 s native conversion in the build,
+mostly `make_pipe_shell_law`:
+
+| Stage | 1e-4 pipe | 5e-4 pipe |
+|---|---:|---:|
+| Detection (patches/measure/verify) | 43 ms | 47 ms |
+| Wall | 19 ms | 19 ms |
+| Swept wedge | 3,921 ms | 1,874 ms |
+| Top cap | 1,284 ms | 760 ms |
+| Sew | 786 ms | 874 ms |
+| Orient | 123 ms | 73 ms |
+| Volume | 371 ms | 257 ms |
+| **Build** | **6,504 ms** | **3,859 ms** |
+| **Conversion** | **7.79 s** | **4.86 s** |
+
+The 5e-4 pipe keeps the same 4 faces, volume (7,559.523 mm³), Rust and native
+judge values and OCP adaptive volume. At 1e-3 the swept shell does not close
+and the engine falls back to 3,779 faces, so 5e-4 is the useful limit.
+Browser cam conversion is 8.80 s after the change (13.5 s before).
+
+### Dense box
+
+The 1M-triangle block was not hitting the twelve-triangle box path, so the
+general recognizer merged a million coplanar triangles:
+
+| Stage | Before | After |
+|---|---:|---:|
+| STL read/weld | 489 ms | 527 ms |
+| Recognition | 2,389 ms | **294 ms** |
+| Judge | 114 ms | 114 ms |
+| **Native conversion** | **3.22 s** | **0.94 s** |
+| Browser | 6.48 s | **2.38 s** |
+
+`boxy.rs` now has a dense-box pass: the largest triangle fixes one axis, the
+largest perpendicular triangle the second, and every triangle must lie on
+one of the six planes, cover its face's rectangle and match the box volume.
+It accepts rotated boxes too and rejects a dense box with a missing triangle.
+
+### Other cases
+
+| Case | Native | Browser |
+|---|---:|---:|
+| Bracket fillet network (44 faces) | 13.9 s | 55–59 s |
+| Bevel gear (12 faces) | 8.1 s | 12–13 s |
+| Tube (13 faces) | 0.9 s | 2.2 s |
+| Wavy freeform (4 faces) | 26–32 s | 118 s |
+
+The bracket spends about 6.7 s in the general recognizer before the 3.2 s
+blend candidate replaces its 487-face result. Running a cheaply gated blend
+candidate first is the next bracket win. The wavy spends 20.6 s in
+`ogeom-recon`; `sweeps = false` is much faster but returns 12,288 faceted
+faces, so that is a kernel-side optimization, not an engine switch.
+
+## What was not changed
+
+- Recognition order and the general kernel path are unchanged.
+- The cam pipe tolerance is the only geometry change; it was verified against
+  both judges and OCP.
+- The dense box pass is a new exact fast path before the general recognizer.
+- `sweeps = false`, `opt-level = "z"` and Cargo `strip = "symbols"` were
+  measured and rejected: they lose quality, speed or wasm-bindgen's
+  `target_features` respectively.
+
+## Next candidates
+
+1. Try the blend candidate before general recognition for fillet-network
+   meshes, with a cheap gate and the full parity suite.
+2. Optimize `ogeom-recon` region finding/freeform fitting for the wavy case;
+   this is the largest remaining kernel cost.
+3. Profile the bevel loft/bore build and try fewer than nine profile
+   segments if the volume rule and judges still pass.
+4. Try `+simd128` for the numeric paths; the target already enables
+   bulk-memory, multivalue, nontrapping-fptoint, reference-types and sign-ext.
+5. Consider a lazily loaded general-recognition module if initial download
+   matters more than total size; the fast paths and the general path can be
+   split.

@@ -420,7 +420,9 @@ fn build(
         &wedge_profile,
         &spine,
         ogeom::offset::PipeLaw::RotationMinimizing,
-        1e-4,
+        // 1e-4 costs about 4 s on the cam fixture; 5e-4 keeps the same
+        // solid and both judges, while 1e-3 leaves the swept shell unclosed.
+        5e-4,
         tol,
     )
     .ok()?

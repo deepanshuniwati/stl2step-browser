@@ -16,27 +16,49 @@ Requirements:
 
 - Rust stable 1.90 or newer;
 - the `wasm32-unknown-unknown` target;
-- `wasm-bindgen-cli` 0.2.130 (matching `rust/mesh-mix-engine/Cargo.lock`).
+- `wasm-bindgen-cli` 0.2.130 (matching `rust/mesh-mix-engine/Cargo.lock`);
+- optional: `wasm-opt` from binaryen, which shrinks the release Wasm from
+  about 10.9 MB (names stripped) to about 10.1 MB.
 
 ```powershell
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
-python web/build_rust.py
+python web/build_rust.py                 # release; wasm-opt if installed
+python web/build_rust.py --profile fast  # fast local builds, no wasm-opt
 ```
 
-`web/build_rust.py` builds `rust/mesh-mix-engine` and writes the generated JS
-and Wasm to `web/rust-engine/`. That folder is build output and is not
-committed.
+`web/build_rust.py` builds only the library for `wasm32`; the native
+`mm-convert`, `judge` and research bins are not compiled, which cuts an
+incremental Wasm build from about 110 s to about 14 s. The release output is
+post-processed with `wasm-opt -O3` when binaryen is on `PATH` (or available
+through `npx`), otherwise the wasm-bindgen name section is stripped. A
+release build also writes `.wasm.gz` for the local server; a `.wasm.br` is
+written when Python's `brotli` module is installed.
+
+`--profile fast` inherits the release profile with `opt-level = 2`, no LTO
+and 16 codegen units. It is for iteration only: it overwrites the Wasm with
+a larger, slower build, and does not run `wasm-opt`.
+
+The generated JS and Wasm go to `web/rust-engine/`. That folder is build
+output and is not committed. Build time, Wasm size and the fast-path
+measurements are in [`PERF.md`](../rust/mesh-mix-engine/PERF.md).
 
 ## Run the browser converter
 
 ```powershell
+python web/serve.py                       # compressed Wasm + desktop Auto
+# or, for browser-only use:
 python -m http.server 8765 --bind 127.0.0.1
 ```
 
 Open <http://127.0.0.1:8765/web/>. The browser engine is selected when
 Desktop Auto is not available. No model data leaves the page: the static
 server only serves application and Wasm files with GET requests.
+`web/serve.py` serves `mesh_mix_engine_bg.wasm.gz` with
+`Content-Encoding: gzip` when the browser accepts it and revalidates the
+Wasm on each load. A production static host should enable gzip or brotli for
+`.wasm`; the uncompressed file is about 10.1 MB, the gzip copy about
+3.8 MB.
 
 Try the sample block or select any closed manifold STL.
 
@@ -50,7 +72,7 @@ This message came from the removed Python browser path:
 It is no longer in the source. If it appears, the tab is still running an old
 cached page or an older deployment. Hard-refresh with **Ctrl+Shift+R**, close
 old converter tabs, and check that the details line says **Rust/WASM engine**.
-The module URLs carry `?v=30` so a reload picks up the new engine and Wasm. If a
+The module URLs carry `?v=31` so a reload picks up the new engine and Wasm. If a
 hosted URL still shows the message, that host is serving an older commit.
 
 ## What the Rust engine does
@@ -91,8 +113,9 @@ does not carry a graphics stack. It provides:
 - a WGSL compute preflight over every triangle, returning triangle count,
   degenerate count, mesh surface area and signed mesh volume.
 
-The add-on is about 0.43 MB of Wasm. On the 1,000,000-triangle block the GPU
-preview plus preflight added about one second to the 4.4 s conversion. The
+The add-on is about 0.23 MB of Wasm (0.10 MB gzip). On the 1,000,000-triangle
+block the GPU preview plus preflight added about one second to the 2.4 s
+conversion. The
 preflight measures the raw STL mesh, not the reconstructed B-rep; the two
 volumes differ slightly because the B-rep is exact while the mesh is faceted.
 
@@ -154,10 +177,9 @@ Extrusion and revolution fast paths are in place for their verified classes.
 The wavy freeform revolution remains on the general path until the cone-angle
 STEP-writer issue is fixed or the profile is split into positive-angle pieces.
 A 400,000-triangle cylinder takes the exact cylinder path in **0.62 s native**
-instead of general recognition. The current 1,000,000-triangle block still
-takes the general path; the added primitive checks cost about 0.4–0.6 s there
-thanks to the bounding-box fill gate. Its exact-box judge shortcut costs about
-0.12 s, and the browser total is 5.4–6.0 s.
+The 1,000,000-triangle block now takes the dense-box fast path:
+recognition falls from 2.57 s to 0.29 s and the browser total from
+5.4–6.0 s to 2.4 s. Its exact-box judge shortcut costs about 0.12 s.
 
 ### Phase 0 profiling
 
@@ -239,16 +261,16 @@ needed. The noise/deflection filters are close to native but not identical.
 Scan classification is verified on a noisy sphere (both judges choose
 `scan`, recheck and pass); a full 382k-triangle scan conversion is still too
 slow and did not finish in 30 minutes. The 1,000,000-triangle block judge uses
-an exact-box check and costs about 0.12 s; the browser block takes 5.4–6.0 s
-against 4.98 s before the judge.
+an exact-box check and costs about 0.12 s; the browser block takes 2.4 s
 
 ### Phase 4 complex CAD geometry
 
 The full baseline and workstream results are in
 [`rust/mesh-mix-engine/PHASE4.md`](../rust/mesh-mix-engine/PHASE4.md),
 [`ROUNDS.md`](../rust/mesh-mix-engine/ROUNDS.md),
-[`SWEEP.md`](../rust/mesh-mix-engine/SWEEP.md) and
-[`ENCLOSURE.md`](../rust/mesh-mix-engine/ENCLOSURE.md).
+[`SWEEP.md`](../rust/mesh-mix-engine/SWEEP.md),
+[`ENCLOSURE.md`](../rust/mesh-mix-engine/ENCLOSURE.md) and
+[`PERF.md`](../rust/mesh-mix-engine/PERF.md).
 
 - **Loft fast path:** `cad_tapered_boss` now takes `fast_path: "loft"`:
   **11 faces** (2 planes + 9 B-splines), **4,292.09 mm³** against native
@@ -272,7 +294,8 @@ The full baseline and workstream results are in
   the tube in **13 faces** (native 16), 9,728.053 mm³, both judges and OCP
   pass, 0.8 s. The cam is also solved by `src/shapes/cam.rs`: **4 faces**
   (2 plane + 2 B-spline), **7,559.523 mm³** against native 7,568.0 (−0.11%),
-  both judges and OCP valid, **7.8 s** against the 289 s native baseline.
+  both judges and OCP valid, **4.9 s native** and **8.8 s in the browser**
+  against the 289 s native baseline.
   The quarter-round is a true pipe-shell sweep along the rim's offset spine.
   OpenCASCADE's fixed-order rule misreads the periodic caps at 7,330.35 mm³;
   the adaptive rule used by the native pipeline reads 7,559.44 mm³.
@@ -341,13 +364,13 @@ include the Rust/Wasm worker; native times are the `mm-convert` release binary.
 | Torus, 22,050 triangles | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928093 mm³ | 0.32 s (torus fast path) |
 | Sphere, 5,618 triangles | 1 solid, 1 sphere | valid; 20 × 20 × 20; 4,188.790205 mm³ | 0.06 s (sphere hint) |
 | Sphere, 327,680 triangles + GPU hint | 1 solid, 1 sphere | valid; 2 × 2 × 2; 4.188790 mm³ | 0.925 s (137.9 s native without hint) |
-| 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 5.4–6.0 s (with judge) |
+| 1,000,000-triangle block | 1 solid, 6 planes | valid; 40 × 30 × 20; 24,000 mm³ | 2.4 s (dense-box fast path) |
 | Torus, 2,560 triangles (reported-file scale) | 1 solid, 1 torus | valid; 32 × 32 × 8; 3,789.928036 mm³ | 0.1 s (torus fast path) |
-| Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 106–116 s browser, 19.5 s + 9.1 s judge native |
+| Wavy freeform wall, 50,820 triangles | 4 faces: 2 planes + 1 cylinder + 1 freeform | valid; 23 × 23 × 12; 3,473.06 mm³ | 118–120 s browser, 20.6 s + 4.2 s judge native |
 
-The conversion Wasm module is about 12.57 MB (uncompressed, after linking the
-prism/revolution/loft builders and the judge) and is built from `ogeom` and its dependencies.
-The optional WebGPU preview module is about 0.43 MB. The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
+The conversion Wasm module is about 10.10 MB (uncompressed, after wasm-opt; about
+3.77 MB gzip, after linking the prism/revolution/loft builders and the judge) and is built from `ogeom` and its dependencies.
+The optional WebGPU preview module is about 0.23 MB (0.10 MB gzip). The Rust engine does not use the 350+ MB Pyodide/OCP.wasm heap.
 
 ### Large files and stage timings
 
@@ -363,7 +386,7 @@ Measured on the freeform wavy wall:
 |---|---:|---:|---:|---:|---:|---:|
 | 50,820 triangles, native | 0.03 s | 19.5 s | 0.39 s | 0.002 s | 0.05 s | 20.0 s |
 | 152,460 triangles, browser | 0.13 s | 160.1 s | 3.5 s | 0.01 s | 0.21 s | 164.6 s |
-| 1,000,000-triangle block, native | 0.51 s | 2.57 s | 0.001 s | 0.0003 s | 0.002 s | 3.44 s (0.12 s judge) |
+| 1,000,000-triangle block, native | 0.53 s | 0.29 s | 0.001 s | 0.0003 s | 0.002 s | 0.94 s (0.11 s judge) |
 | 327,680-triangle sphere, browser + GPU hint | 0.28 s | 0.047 s | 0.004 s | 0.003 s | 0.023 s | 0.36 s |
 
 Recognition (`ogeom::algo::solid_from_mesh`) is the dominant cost on freeform
