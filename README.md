@@ -1,249 +1,192 @@
-<img src="app/Resources/AppIcon-1024.png" alt="Mesh Mix-S2C logo" width="128" align="right">
+<p align="center">
+  <img src="app/Resources/AppIcon-1024.png" alt="Mesh Mix-S2C" width="112">
+</p>
 
-# Mesh Mix-S2C (formerly Manifold Mesh Mix)
+<h1 align="center">Mesh Mix-S2C · Rust/WASM browser engine</h1>
 
-> **Mesh Mix-S2C 2.0 is out: Manifold Mesh Mix and [stl2curves](https://github.com/Duvdivan/stl2curves) are now one converter.**
-> The two projects were built separately and turned out to be good at different things. Manifold Mesh Mix had the desktop apps, the mesh check and repair, smooth surfaces for organic shapes and scans, and the check of every result against the mesh. stl2curves, by Duvdivan, had very precise detection of holes, fillets and screw threads, and spots parts that were scaled or drawn in inches so it can snap them back to round sizes. In 2.0 they are one engine: stl2curves finds the features and Manifold Mesh Mix builds and checks the solid.
->
-> The project lives in the shared GitHub organization [STL2CURVES-MMM](https://github.com/STL2CURVES-MMM), run by both authors, Tuna-The-First and Duvdivan, and stays free and open source (AGPL-3.0).
->
-> **Already have Manifold Mesh Mix 1.6?** Click the update button in the app: it finds 2.0 by itself, because GitHub forwards the old address to this one. Your settings carry over.
+<p align="center">
+  <strong>STL → editable STEP, in the browser.</strong><br>
+  A pure-Rust B-rep converter compiled to WebAssembly, with the native
+  Python/OCP engine kept as the reference.
+</p>
 
-An app for **macOS, Windows and Linux** that turns 3D-printing meshes (**STL, 3MF, OBJ, PLY**) into **editable STEP files** you can open in Fusion, SolidWorks, FreeCAD or Onshape. The STEP files are made of real CAD surfaces: flat faces, holes and cylinders, cones, spheres, fillets, gear teeth and smooth freeform surfaces. You can select, measure and edit them like a part you modelled yourself.
+<p align="center">
+  <code>Phase 0–4 ✅</code> · <code>Optimization ✅</code> ·
+  <code>91 Rust tests</code> · <code>18/18 CAD parity</code> ·
+  <code>17/17 browser suites</code>
+</p>
 
-It's made for real-world files, including messy ones: CAD exports, coarse OpenSCAD models, noisy 3D scans, sculpts and slicer projects. Every mesh is checked and repaired first. Every result is compared with the mesh it came from, so a wrinkled, dented or patchwork shape is never saved when a closer one can be made. Every STEP file is opened again and checked after it is saved.
+> The full desktop product guide — downloads, app usage, presets, 3MF projects
+> and desktop builds — is in [`docs/PRODUCT.md`](docs/PRODUCT.md).
 
-<a href="https://buymeacoffee.com/tunathefirst"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=%E2%98%95&slug=TunaTheFirst&button_colour=5F7FFF&font_colour=ffffff&font_family=Poppins&outline_colour=000000&coffee_colour=FFDD00" alt="Buy Me a Coffee" height="40"></a>
+## What this build is
 
-## Browser MVP
+This repository contains the browser build of Mesh Mix-S2C. It turns STL
+meshes into editable STEP solids using [`ogeom`](https://github.com/gilbertorconde/ogeom-rs),
+a pure-Rust B-rep kernel, compiled to WebAssembly and run in the page. No
+Pyodide, no OCP.wasm and no native child process are involved.
 
-Convert STLs in Chrome with a Rust engine compiled to WebAssembly. The browser
-engine uses the pure-Rust `ogeom` B-rep kernel for mesh recognition, analytic
-surfaces and STEP I/O; Desktop Auto remains available as the native reference
-engine. See the [browser setup and verification](web/README.md).
+Desktop Auto remains the native Python/OCP reference. The browser engine is
+verified against it on the CAD suite, and both results are judged against the
+source mesh.
 
-## What's new in 3.0
+The work is organized as Phase 0–4 plus a performance/size optimization pass.
+Every phase gate and every complex-CAD row passes.
 
-The engine now tries to rebuild the surfaces the designer drew, at the sizes and angles they drew them, instead of anything that merely fits the mesh.
+## Build status
 
-- **Closer to the original design.** Measured on 20 parts drawn at random from the ABC dataset, each compared with the designer's own STEP file:
-
-  | | 2.0.1 | 3.0.0 |
-  |---|---|---|
-  | Designer surfaces matched exactly (of 634) | 503 | 608 |
-  | Surfaces the designer never drew | 204 | 162 |
-  | Faces | 2,253 | 1,424 |
-  | Freeform faces | 699 | 153 |
-  | Edits that work in Fusion, 19 of the parts | 3,277 of 3,729 | 3,469 of 3,719 |
-
-  On 97 real-world parts, 94 come out good, against 88 for 2.0.1. Good means a valid closed solid, its volume within 1% of the mesh's, and 99% of the surface within 0.1 mm both ways.
-- **Screw threads read from their own motion.** A thread, worm, spring or helical gear is found by the screw motion its surface follows, and each flank is built as one face at the thread's lead.
-- **Exact sizes and angles.** A chamfer drawn at 45° comes back at 45°, and radii and cylinders take the designer's values where the mesh supports them.
-- **Whole extrusions** are read as one profile pulled along a line.
-- **Freeform only where it's needed.** A freeform area no longer turns the rest of the part into freeform patches.
-- **Faults are recorded.** When a face fails, the good faces are kept, and a `.faults.json` file next to the STEP says which face failed and why.
-- **A result that strays is marked.** A file with a face more than 0.25 mm off the mesh, or whose mesh repair moved the surface that far, is still saved, with a warning that names the face or the repair. 2.0.1 called some of these files good.
-
-The [3.0.0 release notes](.github/release-notes/v3.0.0.md) have the rest, with the known problems.
-
-## What's new in 2.0
-
-Measured on our test set of 150 real parts (CAD exports, community prints, coarse OpenSCAD models, scans and slicer projects), with each STEP file read back and judged strictly: **144 of 150 come out good** (a valid closed solid, its volume within 1% of the mesh's, and 99% of the surface within 0.1 mm both ways). On the parts both engines were run on, 2.0 fixes 18 of the 22 that 1.6.0 got wrong and uses **31% fewer faces** on the ones both get right. A USB plug's M12 thread went from 1,341 faces to 45; a worm gear from 358 to 23.
-
-- **Screw threads, holes, radii and fillets** are rebuilt as true threads, cylinders and rounded faces at their designed sizes, including parts drawn in inches or scaled in a slicer.
-- **Every file type** (STL, OBJ, PLY, 3MF plates and 3MF projects split into parts) goes through the new engine with Auto and CAD. Smooth and Precise work as in 1.6.
-- **Themes:** Dark (the default), Light, Original (1.6's look) or Match system, with an accent colour, under the **gear button** at the top of the file list.
-- **Add Files remembers the folder** you last picked from, and the update window has a **Credits** page.
-
-The [2.0.0 release notes](.github/release-notes/v2.0.0.md) have the details, the known problems and how the project was made.
-
-## What came in 1.6
-
-1.6 rebuilds the CAD side of the converter. In 1.5.1, mechanical parts often came out as hundreds or thousands of small freeform patches, sometimes crumpled or with flaps. In 1.6 they come out as the few clean faces a CAD program would make. In each picture below, every face has its own color: fewer, larger colors mean a cleaner, more editable part.
-
-![A printed hub: 1.5.1 made 2,243 crumpled patches, 1.6.0 makes 214 clean CAD faces](docs/images/compare_rim.png)
-*A printed hub (a user's problem file). 1.5.1 gave up on CAD and saved 2,243 smooth patches that crumple around the holes. 1.6.0 saves 214 CAD faces, all within 0.08 mm of the mesh.*
-
-![A curved mount: 2,156 patches in 1.5.1, 182 faces in 1.6.0](docs/images/compare_mount.png)
-*A headrest mount made in OpenSCAD (a user's problem file): 2,156 patches in 1.5.1, 182 faces in 1.6.0. The bent arm is a few large faces instead of a patchwork.*
-
-![A noisy scanned plate: 443 patches in 1.5.1, 13 faces in 1.6.0](docs/images/compare_scan_plate_noisy.png)
-*A noisy scan of a flat plate with holes (test model). 1.5.1 followed the noise and left a lumpy surface, worst around the counterbore. 1.6.0 sees through the noise: 13 faces with the counterbore as true flat faces and cylinders.*
-
-![A bevel gear: 662 patches in 1.5.1, 5 faces in 1.6.0](docs/images/compare_cad_bevel_gear.png)
-*A bevel gear (test model): 662 strips in 1.5.1, 5 faces in 1.6.0. The tapered teeth are swept faces instead of strips.*
-
-![A cam with a rounded edge: 55 faces in 1.5.1, 8 in 1.6.0](docs/images/compare_cad_cam_fillet.png)
-*A cam with a fillet along its curved outline (test model): 55 pieces in 1.5.1, 8 in 1.6.0. The fillet follows the curve in a few long faces instead of many small pieces.*
-
-![A tractor tire: 1,186 faces in 1.5.1, 610 in 1.6.0](docs/images/compare_tire.png)
-*A tractor tire (a user's problem file): 1,186 faces in 1.5.1, 610 in 1.6.0, with straight borders between the tread faces.*
-
-**The big changes** (the [release notes](.github/release-notes/v1.6.0.md) explain each one in detail):
-
-- **Every conversion is checked against the mesh, not just for validity.** The app measures how far the result is from the mesh everywhere, both ways, and which way the surface faces. Different kinds of meshes get their own rules: a clean CAD export, a coarse OpenSCAD model and a noisy scan aren't judged the same way. When a result only just passes, a finer second check decides, and the other method is tried too so the closer result is kept. The app says when it does this, so you know why a file takes longer.
-- **New kinds of CAD faces: swept surfaces and fillets.** Straight and helical gear teeth, tapered bevel-gear teeth, worm threads, tire treads and bent arms become one swept face each instead of hundreds of patches. Fillets along curved edges become one face that follows the curve.
-- **Clean borders between faces.** Faces used to meet along saw-tooth borders that followed the mesh's triangles, which left jagged edges, folded faces and thin slivers. Borders are now straightened and smoothed, and leftover slivers are joined to their neighbours.
-- **Much better with bad meshes.** Noisy scans keep their real flat faces instead of falling apart into thousands of pieces. Coarse exports (few, long triangles) are judged by their own faceting. Hole fills in the mesh check never cut through the part. Parts that touch along an edge each stay closed.
-- **Files that are right in every program.** Every face is written to STEP, read back and checked before the file is saved. Faces that would break in the saved file (STEP doesn't keep everything OpenCASCADE keeps in memory) are built again.
-- **Two versions when no method fits.** If no method follows the mesh everywhere, the app keeps both the closest result and a valid one, and you pick (**Closest to the mesh** or the other version).
-- **Better preview and progress.** Faces OpenCASCADE can't mesh are no longer missing from the STEP preview. The queue shows each step of a conversion, such as a second check or another method being tried. Long lists of touching parts in 3MF projects are cut short so the buttons stay on screen.
-
-## Download
-
-Get the newest version from the [Releases page](https://github.com/STL2CURVES-MMM/Mesh-Mix-S2C/releases/latest):
-
-| System | File | Notes |
+| Phase | Status | What shipped |
 |---|---|---|
-| **macOS** 14+ (Apple silicon) | `MeshMix-S2C-<version>-macOS-arm64.zip` | Unzip and drag **Mesh Mix-S2C** into Applications. The app isn't notarized, so the first time, right-click it and choose **Open**. |
-| **Windows** 10/11 (64-bit) | `MeshMix-S2C-<version>-Windows-x64-Setup.exe` | Installs just for your user account (no administrator password). Windows SmartScreen may warn about an unknown publisher the first time: click **More info → Run anyway**. |
-| **Linux** (x86-64; Ubuntu 22.04, Fedora 36, Debian 12 or newer) | `MeshMix-S2C-<version>-Linux-x86_64.AppImage` | Make it executable (`chmod +x`, or Properties → Permissions) and double-click it. If it doesn't start, install `libfuse2` (Ubuntu: `sudo apt install libfuse2`). **File → Add to Applications Menu** puts it in your app menu and in "Open With" for meshes. |
+| **0 · Profiling** | ✅ Complete | Stage harness (`PROFILE.md`); recognition identified as the dominant cost on freeform meshes |
+| **1 · Primitive fast paths** | ✅ Complete | Exact box, cylinder, cone, sphere, torus, extrusion and revolution paths |
+| **2 · Coarse proxy** | ✅ Complete — measured NO-GO | Investigated and documented; deliberately not integrated |
+| **3 · Judge and fallback** | ✅ Complete | Two-way fidelity judge, certainty/recheck, faceted fallback, STEP read-back |
+| **4 · Complex CAD** | ✅ Complete | Bracket fillets, plate/boss tube, exact cam, bevel gear with bore, enclosure, ruled loft |
+| **Optimization** | ✅ Complete | Faster `--lib` Wasm builds, fast local profile, `wasm-opt`, gzip serving, cam and dense-box speedups |
 
-### Updates
+### Phase 4 results
 
-Every version can update itself. Click the **⬇ button** next to the app name (or **Check for Updates…** in the menu or in Settings, the gear button). The app looks up the newest release on GitHub, downloads the file for your system, checks it against the release's checksums, installs it and opens again. A few seconds after opening, the app also checks once by itself and shows **Version X is available** under the app name; it never installs anything without a click (turn the check off in Preferences/Settings).
+| Model | Faces | Volume (mm³) | Native | Browser |
+|---|---:|---:|---:|---:|
+| Bracket fillet network | **44** | 23,454.52 | 13.9 s | 55–59 s |
+| Plate / boss / bore tube | **13** | 9,728.05 | 0.8 s | 2.2 s |
+| Cam with rounded rim | **4** | 7,559.52 | 4.9 s | 8.8 s |
+| Bevel gear with bore | **12** | 6,507.28 | 7.7 s | 13 s |
+| Enclosure | **52** | 16,410.18 | — | — |
+| Ruled tapered boss | **11** | 4,292.09 | 0.7 s | 1.3 s |
+| 1M-triangle dense box | **6** | 24,000.00 | 0.94 s | 2.38 s |
 
-- **Windows:** the installer runs silently and the app restarts.
-- **Linux:** the AppImage replaces itself (the folder it is in must be writable) and restarts.
-- **macOS:** the app replaces itself in its folder (normally Applications) and restarts. If macOS asks, allow Mesh Mix-S2C under **System Settings → Privacy & Security → App Management**.
+All rows pass the Rust judge, the native judge and OCP validity. The bevel
+gear has no native face count because the native conversion times out; its
+mesh volume, OCP read-back and both judges agree.
 
-## Using it
+## Features added
 
-1. Open **Mesh Mix-S2C** (Applications on the Mac, the Start menu on Windows, the AppImage on Linux).
-2. Drop files or whole folders onto the window, or click the drop area to browse. You can also right-click a file and choose **Open With → Mesh Mix-S2C** (Finder on the Mac, Explorer on Windows).
-3. Pick a **preset** (Auto is fine for almost everything). With **Smooth**, also set how much surface detail to keep with the **Speed ↔ Quality** slider.
-4. Press **Convert** (⌘↩ on the Mac, Ctrl+Enter on Windows/Linux). The STEP files stay inside the app until you export them; nothing is saved into your folders yet.
-5. Click a file in the queue to compare the **Mesh** and **STEP** views. The STEP view shows the body the way a CAD program does; the palette button gives every face its own color, so you can see how the surfaces were split up.
-6. Press **Export…** (⌘E / Ctrl+E, or **Export All** ⇧⌘E / Ctrl+Shift+E). The export window shows the file names, where they go (by default a **STEP Files** folder next to each original) and whether existing files are replaced. If replace is off and a file with the same name is already there, the app asks whether to replace it or save under a new name.
-7. A green **File checked** badge means the saved STEP file was read back and is a valid solid with the mesh's volume, and that its surface follows the mesh (hover over the badge to see how closely, for example "99.9% of the surface is within 0.13 mm of the mesh"). Otherwise the app lists each problem it found in plain words (for example gaps in the surface, a part that isn't a closed solid, or a volume that doesn't match the mesh), or shows **Doesn't match the mesh everywhere** when no method followed the mesh closely enough. In that case the app keeps two versions, the one closest to the mesh and a valid one, and shows **Two versions were made** above the preview: the one you pick is shown and exported.
-   **Automatic repair.** If reading the file back finds small errors (faces whose edges don't line up, small gaps, a solid whose surfaces cross), the app repairs the file the way CAD programs like Fusion do when they import one, and checks it again. Then the badge says **Repaired automatically**, so the file is clean in every program, not just in CAD programs that heal files themselves. The repair only runs when there is a problem, and a repaired version is kept only if it reads back better with the same shape and volume. If a part still has errors the repair can't fix, the app converts just that part again another way: smooth surfaces instead of CAD faces, CAD faces instead of smooth surfaces for mechanical parts, or denser smooth surfaces for organic ones. It uses the new version only if that checks out clean. It tells you when it did. Problems in the mesh itself (holes, missing pieces) can't be repaired this way and are still listed.
+- **Browser-native conversion.** The Rust engine reads STL, reconstructs the
+  B-rep, judges the result against the mesh and writes STEP entirely in the
+  browser.
+- **Exact primitive and sweep paths.** Boxes, cylinders, cones, spheres,
+  tori, extrusions and revolutions bypass general recognition.
+- **Complex CAD features.** Region-union bracket fillets, the plate/boss/bore
+  tube, the quarter-round cam, the inner-loop bevel loft and the enclosure
+  shell.
+- **A dense-box path.** A box tessellated into a million coplanar triangles
+  is recognized as a box instead of being merged by the general recognizer.
+- **A real judge, not a validity check.** Every result is compared with the
+  mesh in both directions, with mesh-kind-specific tolerances, a second check
+  when certainty is low, and a faceted fallback.
+- **STEP round-trip checking.** Every written STEP is read back and checked
+  before it is accepted.
+- **Faster builds and smaller downloads.** Library-only Wasm builds, a fast
+  local profile, `wasm-opt -O3`, gzip/brotli serving and a versioned cache.
 
-### Mesh check
+## From the original build
 
-Every file is checked when you add it, and again right before it's converted. The check looks for the problems that make 3D-printing meshes hard to turn into solids, fixes what it can, then checks the fixed mesh again from scratch. While a file is read, the queue and the preview show the step it is on (for example "Looking for hidden internal walls" or "Filling holes"), with a progress bar. The **Mesh** view shows the result above the file name (**Mesh is clean**, **Mesh fixed**, **Your choice needed** or **Mesh has problems**) and lists each problem in plain words with what was done about it.
+These comparison renders are from the original 1.6 build. They show the kind
+of clean CAD output the engine aims for; the current Rust/WASM numbers are in
+the phase tables above.
 
-| Problem | What the app does |
+| | |
+|:--:|:--:|
+| <img src="docs/images/compare_rim.png" alt="Printed hub comparison" width="100%"> | <img src="docs/images/compare_mount.png" alt="Headrest mount comparison" width="100%"> |
+| **Printed hub** — 2,243 smooth patches in 1.5.1 → **214 CAD faces** in 1.6.0 | **OpenSCAD headrest mount** — 2,156 patches → **182 faces** |
+| <img src="docs/images/compare_scan_plate_noisy.png" alt="Noisy scanned plate comparison" width="100%"> | <img src="docs/images/compare_cad_bevel_gear.png" alt="Bevel gear comparison" width="100%"> |
+| **Noisy scanned plate** — 443 patches → **13 faces**, counterbore kept as true cylinders | **Bevel gear** — 662 strips → **5 faces** in the original build; current Rust build: **12 faces with the central bore** |
+| <img src="docs/images/compare_cad_cam_fillet.png" alt="Cam fillet comparison" width="100%"> | <img src="docs/images/compare_tire.png" alt="Tractor tire comparison" width="100%"> |
+| **Cam with a rounded edge** — 55 pieces → **8 faces** in the original build; current Rust build: **4 exact faces** | **Tractor tire** — 1,186 faces → **610 faces**, straight borders between tread faces |
+
+### Browser preview
+
+| | |
+|:--:|:--:|
+| <img src="docs/images/browser-gpu-preview.png" alt="Browser GPU preview" width="100%"> | <img src="docs/images/browser-gpu-preview-block.png" alt="Browser GPU preview of a block" width="100%"> |
+| **GPU preview** — WebGPU canvas rendered in the browser | **Sample block** — GPU preflight measures the raw mesh before conversion |
+
+## Verification
+
+| Check | Result |
 |---|---|
-| Triangles with broken coordinates, squashed flat, or duplicated | Removes them. |
-| Paper-thin walls hidden inside a part (left where shapes were glued together, for example by slicer tools that merge parts into one mesh) | Removes them, so the outer surface is one clean piece. |
-| Tiny cracks between edges that should be joined | Joins them. |
-| Triangles facing the wrong way, or whole parts inside out | Turns them around. |
-| Points where the surface touches itself at a single corner | Separates them. |
-| Holes and tangled edges (an edge shared by 3 or more triangles) | Fills and untangles them. Big holes are filled with a simple surface, and the app says so. |
-| The surface passing through itself | Repairs it only where that doesn't change the shape: every repaired spot is compared with the original solid, and spots where material would be added or removed are put back. What's left is listed. |
-| Pieces that overlap each other | Asks you: they stay separate solids unless you click **Merge Overlapping Pieces**, which joins them into one. |
-| A surface with no thickness, or holes too big to fill | Converts it as a surface instead of a solid, and tells you. |
-| A model that's tiny or huge | Notes that it may be in inches or meters, so you can change **Units**. |
+| Rust unit/integration tests | **91 passed** |
+| CAD parity (`parity_cad.py --only-cached`) | **18/18 rows pass**, exit 0 |
+| Complex browser suite | **9/9 models pass** |
+| Full browser suite, documented static server | **17/17 pass** |
+| Desktop Auto through `web/serve.py` | **pass** |
+| Engine Wasm | **10.10 MB** raw · **3.77 MB gzip** · cache `?v=31` |
+| GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
+| Incremental library Wasm build | **14 s** (was 110 s with native bins) |
+| Fast-profile incremental build | **4.9 s** |
 
-**Save Fixed Mesh…** saves the checked and fixed mesh as an STL or 3MF (one object per part), for example to print it from your slicer. Nothing in your original file changes.
+## What's next — Phase 5
 
-### When something goes wrong
+**General recognition and kernel performance.**
 
-If a conversion fails, the app says what went wrong and **why**, in plain words (for example that the file itself is the problem, or that the computer ran out of memory). **Save Report…** writes a small text file to send with a bug report ([open an issue](https://github.com/STL2CURVES-MMM/Mesh-Mix-S2C/issues) and attach it). It has the app and system versions, your settings, the mesh check, the error and its technical details, and the log. It doesn't have the mesh itself, and the file's folder and your user name are removed from it.
+1. **Bracket blend-first.** Try the verified blend candidate before general
+   recognition when a cheap fillet-network signature matches; the bracket
+   currently spends about 6.7 s on the general result that the 3.2 s blend
+   candidate replaces.
+2. **Wavy freeform recognition.** The 20.6 s wavy cost is inside
+   `ogeom-recon`; `sweeps = false` is fast but produces 12,288 faceted faces,
+   so this needs kernel work or a dedicated freeform-prism fast path.
+3. **Scan conversion speed.** A full 382k-triangle scan still exceeds the
+   30-minute limit; recognition, not the judge, is the bottleneck.
+4. **SIMD and lazy loading.** Test `+simd128` on the numeric paths, and split
+   general recognition into a lazily loaded module if initial download
+   matters more than total size.
+5. **Design intent.** Threads, screws, gears and other features the desktop
+   engine recognizes but the browser fast paths do not yet cover.
 
-### Presets
+Known limits are tracked in [`PERF.md`](rust/mesh-mix-engine/PERF.md),
+[`PHASE2.md`](rust/mesh-mix-engine/PHASE2.md),
+[`PHASE4_VERIFY.md`](rust/mesh-mix-engine/PHASE4_VERIFY.md) and
+[`SWEEP.md`](rust/mesh-mix-engine/SWEEP.md).
 
-| Preset | Best for | What you get |
-|---|---|---|
-| **Auto** | Everything | Checks every part and picks CAD or Smooth for it. After converting, the preset Auto used is marked **Auto used** in its own color. |
-| **CAD** | Mechanical parts, brackets, enclosures, wheels | Planes, holes, cylinders, cones, fillets (tori) and spheres as exact CAD faces you can select, measure and edit. Anything else becomes fitted NURBS. |
-| **Smooth** | Sculpts, figurines, organic shapes, scans | Large smooth NURBS surfaces fitted to the mesh. |
+## Build and run
 
-### 3MF projects (Bambu Studio, OrcaSlicer, Snapmaker Orca, PrusaSlicer)
+Requirements: Rust 1.90+, the `wasm32-unknown-unknown` target,
+`wasm-bindgen-cli` 0.2.130, and optionally `wasm-opt` from binaryen.
 
-The app reads the actual parts from slicer project files:
-- **Modifiers and support blockers/enforcers are skipped.** Only real printable parts are converted.
-- **Copies on the plate are converted once**, in their original orientation and position (the same coordinates as the STL they came from). Scaling you applied in the slicer is kept.
-- **Split to parts (on by default):** every part becomes its own STEP file, named *Project - Part.step*, like "Split to parts" in the slicer. The preview shows one tab per part, so you can look at each part's mesh and STEP separately. Turn it off (the **Split to parts** button above the preview, or **Split 3MF projects into parts** in the settings) to get one STEP file with all parts as named bodies.
-- To keep the plate arrangement instead, set **Advanced → 3MF projects → Whole build plate** (this keeps all parts in one file).
-- **Parts that touch each other** (a two-color print, a soft liner in a hard mount) are found when the file is read, and the app asks: **Split to Parts** keeps them apart, **Merge Into One** joins them into one solid with an exact union (no leftover walls where they touched). **Merge Touching Parts** in the Mesh view changes it later.
+```powershell
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
-### Speed ↔ Quality
-
-Higher quality gives smooth surfaces more detail, but takes longer.
-
-**Only with Smooth.** CAD and Auto take the quality from each file's size, and the slider is hidden for them: for those it only loosened how far the CAD faces may stray from the mesh, and results depended on exactly where it sat. The quality by size: under 50,000 triangles 90%, up to 300,000 80%, up to 1 million 70%, up to 3 million 60%, and 50% above that, because small meshes are quick while very big ones would take hours.
-
-**Best quality keeps fine detail.** In the *Best quality* part of the slider (85% and up), organic shapes get more surfaces the denser the mesh is, so sculpted texture like cracks, scales and tool marks survives. At the far right the surfaces stay within a few hundredths of a millimeter of a typical sculpt. Dense meshes then make much bigger STEP files and take a lot longer: a 2-million-triangle bust took about 20 minutes and made a 130 MB file, instead of about 8 minutes and 25 MB. When that's about to happen, a warning under the slider gives the expected file size. It needs a few GB of memory. A **Smooth surface limit** (Advanced) turns it off.
-
-### Themes
-
-The gear button at the top of the file list opens Settings, where you can pick Dark (the default), Light, Original (1.6.0's look) or Match system, and an accent colour.
-
-## Building from source
-
-**Getting the code:** download only the latest version, not the whole history:
-
-```
-git clone --depth 1 https://github.com/STL2CURVES-MMM/Mesh-Mix-S2C
+python web/build_rust.py                 # release + wasm-opt + gzip
+python web/build_rust.py --profile fast  # fast local iteration
+python web/serve.py                      # compressed Wasm + Desktop Auto
 ```
 
-The current files are about 6 MB. The full history is about 120 MB, because it still contains large test files that were removed later, so a plain `git clone` downloads far more than you need. If you only want to use the app, download it from the [Releases page](https://github.com/STL2CURVES-MMM/Mesh-Mix-S2C/releases/latest) instead; no cloning needed.
+For browser-only use, `python -m http.server 8765 --bind 127.0.0.1` also
+works. `--profile fast` overwrites the Wasm with a larger, slower build and
+is not for shipping.
 
-All three versions share the conversion engine in `engine/`. The version number lives in `VERSION`.
+The desktop apps, downloads, presets and 3MF guide are in
+[`docs/PRODUCT.md`](docs/PRODUCT.md). The browser engine's technical notes are
+in [`web/README.md`](web/README.md).
 
-### macOS
+## Project map
 
-Needs macOS 14 or newer on Apple silicon, the Xcode command line tools and Python 3.14.
+- `rust/mesh-mix-engine/` — the Rust/WASM engine, fast paths and judge.
+- `web/` — browser UI, worker, GPU preview and browser acceptance tests.
+- `engine/` — the native Python/OCP reference engine.
+- `app/`, `desktop/` — the macOS and Windows/Linux apps.
+- `tests/` — test models, suite and engine tests.
+- `docs/images/` — comparison renders used above.
 
-```
-python3.14 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-./build.sh            # builds dist/Mesh Mix-S2C.app (Swift app + bundled engine)
-./build.sh --install  # also copies it to /Applications
-./build.sh --zip      # also makes the release download
-```
+Deeper notes: [`PROFILE.md`](rust/mesh-mix-engine/PROFILE.md),
+[`PHASE2.md`](rust/mesh-mix-engine/PHASE2.md),
+[`PHASE3.md`](rust/mesh-mix-engine/PHASE3.md),
+[`PHASE4.md`](rust/mesh-mix-engine/PHASE4.md),
+[`PHASE4_VERIFY.md`](rust/mesh-mix-engine/PHASE4_VERIFY.md),
+[`PERF.md`](rust/mesh-mix-engine/PERF.md),
+[`ENCLOSURE.md`](rust/mesh-mix-engine/ENCLOSURE.md),
+[`ROUNDS.md`](rust/mesh-mix-engine/ROUNDS.md),
+[`SWEEP.md`](rust/mesh-mix-engine/SWEEP.md) and
+[`TUBE_CAM.md`](rust/mesh-mix-engine/TUBE_CAM.md).
 
-### Windows and Linux
+## License and credits
 
-One Qt (PySide6) app in `desktop/` builds both. Needs Python 3.14; Windows also needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
+Mesh Mix-S2C is free and open-source software under the **GNU Affero General
+Public License v3.0** (AGPL-3.0). See [`LICENSE`](LICENSE) and
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-```
-python3.14 -m venv .venv                       # Windows: py -3.14 -m venv .venv
-.venv/bin/pip install -r requirements.txt -r desktop/requirements.txt
-.venv/bin/python desktop/build.py               # Windows: .venv\Scripts\python desktop\build.py
-```
-
-This builds `dist-desktop/ManifoldMeshMix/` (the app with its engine; hidden names like this one stay as they were so settings and updates carry over) and the installer (Windows) or AppImage (Linux). To run the app straight from the source code: `.venv/bin/python -m mmm_app` inside `desktop/`.
-
-### Releases
-
-Pushing a tag such as `v2.0.1` (matching `VERSION`), or running the workflow with **publish** ticked on `main`, makes GitHub Actions build and test all three versions and publish a release with their downloads and `SHA256SUMS.txt`, which the apps' updaters use. Every push runs the same builds and tests (`.github/workflows/build.yml`).
-
-### Where things are
-
-- `engine/mmm/` and `engine/mms2c/`: the Python conversion engine (OpenCASCADE via OCP): Manifold Mesh Mix's, and what came from stl2curves together with the merged pipeline (`engine/mms2c/merged.py`). Run it directly with `.venv/bin/python engine/mmm_engine.py convert part.stl --preset auto`.
-- `app/Sources/`: the SwiftUI Mac app. `app/Tests/update_test.py` tests its self-update.
-- `desktop/mmm_app/`: the Windows/Linux app; `desktop/packaging/`: its installer and AppImage files; `desktop/tests/`: unit tests, the scripted self-test checker and update tests.
-- `tests/`: test-model generator (`make_models.py`, creates `tests/models/`), test suite (`run_suite.py`, with `render.py` for its pictures), `measure_detail.py`, which measures how closely a STEP file follows its mesh, the engine's unit tests (`tests/engine/`) and a smoke test of the merged engine (`smoke_merged.py`).
-- `tools/`: the icon and logo makers, and `tools/diagnostics/`, one-off scripts kept from past investigations.
-
-### How the engine works (short version)
-
-- **Merged engine** (`engine/mms2c/merged.py`), for Auto and CAD: stl2curves' front end mends the mesh and finds screw threads, fillets, radii at their design size, freeform patches and pipes along curved edges. Each of these becomes a region with a locked surface in the segmentation below, which covers what's left; then the steps below carry on. Before faces are built, surfaces are settled with each other (`engine/mmm/regular.py`: directions that agree made one, levels shared, fillets and cones made to touch their neighbours exactly), and pieces of one surface are pooled back into it (`cad.py`, `_pool_pieces`). The descriptions below come from Manifold Mesh Mix's engine (`engine/mmm/`), which also does Smooth alone.
-- **Mesh check** (`engine/mmm/meshcheck.py`): runs on every part before converting. Each problem has its own detector (zero-volume pieces and coincident opposite sheets for internal walls, union-find over corner fans for pinched points, a uniform grid with exact triangle–triangle tests for self-intersections, Manifold booleans for overlapping pieces) and is fixed in an order where each fix makes the next one easier. MeshFix repairs crossing surfaces, but its result is compared with the original patch by patch, using winding numbers to tell inside from outside, and only kept where no material is added or removed. A second pass (`verify_bodies`) checks the fixed mesh again without fixing anything; the engine's `fix` command saves the fixed mesh.
-
-- **CAD:** the mesh is segmented by region growing with robust, area-weighted fits of planes, cylinders, cones, spheres and tori. Simpler surface types are preferred, and fits are checked between mesh vertices, not just at them, within the mesh's own faceting (measured from its curved areas; shallow creases don't count). Coarse cylinders made of a few long facets (typical of OpenSCAD) are recognised from the edges that run along them.
-  - **Swept surfaces** (`engine/mmm/sweep.py`): leftover areas are tested for a motion that leaves them unchanged: a straight pull (extrusions, straight gear teeth), a turn about an axis, a screw motion (helical teeth, worm threads, treads) or a screw that also shrinks (tapered bevel-gear teeth). The motion comes from the surface normals, which are all square to it (Pottmann & Randrup); the profile is then fitted once and swept. **Fillets along curved edges** (`engine/mmm/fillet.py`) become one pipe surface around the measured spine instead of the many small tori and cylinders the segmenter cuts them into. A new surface is only kept where it is no worse than what it replaces.
-  - **Clean borders:** jagged borders between regions are straightened by a minimum cut through the triangles that fit both surfaces, then smoothed; slivers left behind join their neighbours, and a border move that would leave a strip narrower than two tolerances is skipped. Edge curves are checked so they never fold back.
-  - What's left is split into height-field patches and fitted with trimmed B-splines. Edges are fitted curves shared by both faces; wrap-around faces get proper seams and poles. Before the shape is accepted, its faces are written to STEP and read back, and faces that come back broken are built again.
-- **Smooth:** quad remesh (Instant Meshes, with a decimate → Manifold-clean → quad-split fallback), then Catmull–Clark-style bicubic patches (Loop–Schaefer ACC) least-squares fitted to the mesh. Regular patch areas are then merged into large B-spline faces.
-- **Shape check against the mesh** (`engine/mmm/fidelity.py`): every result is tessellated again (finer than the fit tolerance) and compared with the mesh both ways: exact point-to-triangle distances from evenly spread points on the mesh to the shape (missing material, dents) and from the shape to the mesh (bulges, flaps), plus the direction the surface faces at each point (wrinkles keep close to the mesh but tilt it). A result follows the mesh when 99% of its surface is within 3 tolerances, 99.9% within 8, and almost none faces the wrong way. Each kind of mesh has its own rules, picked by measuring the mesh (`mesh_kind`): **clean** meshes are judged as they are; **coarse** ones (an OpenSCAD 16-sided circle) get a tolerance as large as their own faceting; **scans** get a tolerance as large as their noise, and only whole patches facing the wrong way count, not single noisy points. Each verdict has a certainty: near a limit, or with a spot further off than the mesh's coarseness explains, a finer second check decides, and Auto tries the other method too and keeps the closer result. The CAD builder uses the same measure face by face: a face that strays is fitted again as a freeform face, and a freeform face that still strays becomes flat faces made from its own triangles. The pipeline uses it to choose between methods: one that follows the mesh beats one that is merely valid, and when nothing smooth follows a small mesh (up to 20,000 triangles), it is saved with flat faces exactly like the mesh.
-- Every result is checked with OpenCASCADE's shape analyzer before it's written, and the saved file is read back and checked again. When that finds problems, `engine/mmm/repair.py` opens the saved file and saves it again (as a CAD program would), then tries shape healing and sewing, keeping each step only if the file reads back better with the same volume. If problems remain, the broken parts are converted again another way (`convert_alt` in `pipeline.py`). The STEP file also stores each edge's 2D curve on its faces, so CAD programs rebuild every face exactly as it was checked (the test suite reads each file back and compares volumes).
-
-## Support the project
-
-Mesh Mix-S2C is free. If it saves you time, you can [buy us a coffee](https://buymeacoffee.com/tunathefirst): it helps pay for the AI credits that go into building and improving it. **Help → Support the Project** in the app opens the same page.
-
-Supporters are thanked on the app's **Credits** page (the Credits button in the Software Update window). If you'd like your name there, write the name you want shown in your donation message; otherwise you're listed as an anonymous supporter.
-
-## License
-
-Copyright © 2026 Tuna-The-First, Duvdivan and Claude (Anthropic's AI assistant).
-
-Mesh Mix-S2C is free and open-source software, licensed under the **GNU Affero General Public License v3.0** (AGPL-3.0). See [LICENSE](LICENSE) for the full text.
-
-In short: you may use, study, change and share it. If you give the app (or a changed version of it) to others, or run a changed version for others over a network, you must make its source code available to them under the same license. It comes with no warranty.
-
-It bundles other open-source software; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
+Copyright © 2026 Tuna-The-First, Duvdivan and Claude (Anthropic's AI
+assistant).
