@@ -186,7 +186,9 @@ Deeper notes: [`PROFILE.md`](rust/mesh-mix-engine/PROFILE.md),
 
 Report vulnerabilities privately through the GitHub security advisory link in
 [`SECURITY.md`](SECURITY.md). The app is static and client-side; files are not
-uploaded. The repository runs `cargo audit`, `npm audit` and CodeQL in CI.
+uploaded. The repository runs `cargo audit` and `npm audit` in CI. CodeQL is
+configured for the JavaScript UI and activates when code scanning is available
+(a public repository or GitHub Advanced Security).
 
 ## License and credits
 

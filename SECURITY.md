@@ -60,7 +60,10 @@ Out of scope:
   `persist-credentials: false`.
 - Rust and npm dependencies are pinned in lockfiles and audited with
   `cargo audit` and `npm audit` in CI.
-- CodeQL scans the JavaScript UI on pushes, pull requests and weekly.
+- CodeQL is configured to scan the JavaScript UI on pushes, pull requests
+  and weekly. Code scanning requires GitHub Advanced Security on a private
+  repository, so the job skips until the repository is public or the feature
+  is enabled.
 
 GitHub Pages cannot set arbitrary HTTP security headers. The repository uses
 a meta CSP and a frame guard; if you need full header control

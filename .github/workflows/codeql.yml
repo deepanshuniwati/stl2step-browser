@@ -16,6 +16,9 @@ permissions:
 jobs:
   analyze:
     name: Analyze JavaScript
+    # Code scanning needs GitHub Advanced Security on a private repository.
+    # The scan starts automatically when the repository is public.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -23,8 +26,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: javascript-typescript
 
-      - uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
