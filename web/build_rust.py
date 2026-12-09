@@ -112,17 +112,20 @@ def optimize(path, enabled):
 
 def compress(path, enabled):
     """Write .gz and, when the brotli module is installed, .br copies."""
+    gz = path.with_name(path.name + ".gz")
+    br = path.with_name(path.name + ".br")
     if not enabled or not path.is_file():
+        gz.unlink(missing_ok=True)
+        br.unlink(missing_ok=True)
         return
     data = path.read_bytes()
-    gz = path.with_name(path.name + ".gz")
     gz.write_bytes(gzip.compress(data, compresslevel=9, mtime=0))
     print(f"  gzip {gz.name}: {gz.stat().st_size:,} bytes")
     try:
         import brotli
     except ImportError:
+        br.unlink(missing_ok=True)
         return
-    br = path.with_name(path.name + ".br")
     br.write_bytes(brotli.compress(data, quality=11))
     print(f"  brotli {br.name}: {br.stat().st_size:,} bytes")
 
