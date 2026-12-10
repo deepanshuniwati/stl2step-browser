@@ -3,7 +3,7 @@ name = "mesh-mix-gpu"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
-description = "WebGPU preview renderer and mesh preflight for Mesh Mix-S2C"
+description = "WebGPU preview renderer and mesh preflight for STL2STEP Browser"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

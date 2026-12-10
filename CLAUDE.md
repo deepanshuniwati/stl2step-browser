@@ -1,4 +1,4 @@
-# Working on the Mesh Mix-S2C browser build
+# Working on the STL2STEP Browser build
 
 Instructions for every coding session on this project, from its owner.
 

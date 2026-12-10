@@ -1,10 +1,11 @@
 # Licence and origins of the browser build
 
-This repository is the **browser-only** build of **Mesh Mix-S2C**. As a whole
-it is licensed under the GNU Affero General Public License, version 3 (the
-text is in `LICENSE`). If you give it, or a changed version of it, to anyone,
-or let others use a changed version over a network, you must offer them its
-complete source under the same licence.
+This repository is the **browser-only** build of **STL2STEP Browser**, derived
+from the original **Mesh Mix-S2C** project. As a whole it is licensed under the
+GNU Affero General Public License, version 3 (the text is in `LICENSE`). If you
+give it, or a changed version of it, to anyone, or let others use a changed
+version over a network, you must offer them its complete source under the same
+licence.
 
 The browser converter is the Rust engine in `rust/mesh-mix-engine/`, compiled
 to WebAssembly, and the browser UI and GPU preview in `web/` and

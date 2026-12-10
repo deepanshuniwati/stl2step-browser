@@ -1,4 +1,4 @@
-//! WebGPU preview and preflight for Mesh Mix-S2C.
+//! WebGPU preview and preflight for STL2STEP Browser.
 //!
 //! This crate is deliberately separate from `mesh-mix-engine`: the
 //! conversion worker stays free of a graphics stack, and a browser without
@@ -347,7 +347,7 @@ pub async fn create_preview(canvas: HtmlCanvasElement) -> Result<GpuPreview, JsV
         .map_err(|error| js_error(format!("WebGPU adapter: {error}")))?;
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
-            label: Some("Mesh Mix-S2C GPU preview"),
+            label: Some("STL2STEP Browser GPU preview"),
             required_features: wgpu::Features::empty(),
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()

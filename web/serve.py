@@ -131,7 +131,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        print(f"Mesh Mix-S2C browser engine at http://127.0.0.1:{server.server_port}/web/", flush=True)
+        print(f"STL2STEP Browser at http://127.0.0.1:{server.server_port}/web/", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -1,6 +1,6 @@
 # Third-party software
 
-Mesh Mix-S2C is licensed under the GNU Affero General Public License v3.0
+STL2STEP Browser is licensed under the GNU Affero General Public License v3.0
 (see `LICENSE`). The browser build bundles the following open-source
 software, each under its own license.
 

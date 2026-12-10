@@ -3,7 +3,7 @@ name = "mesh-mix-engine"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
-description = "Browser-native Rust STL to STEP engine for Mesh Mix-S2C"
+description = "Browser-native Rust STL to STEP engine for STL2STEP Browser"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

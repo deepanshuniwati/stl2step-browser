@@ -10,7 +10,7 @@ Older commits and unpublished branches are not supported.
 Please report security issues **privately** through GitHub's private
 vulnerability reporting:
 
-<https://github.com/deepanshuniwati/mesh-mix-s2c-web/security/advisories/new>
+<https://github.com/deepanshuniwati/stl2step-browser/security/advisories/new>
 
 Do **not** open a public issue for a vulnerability before a fix is available.
 Include the affected URL or file, reproduction steps, browser/OS versions and

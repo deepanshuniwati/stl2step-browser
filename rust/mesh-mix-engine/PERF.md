@@ -28,10 +28,13 @@ codegen unit.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **10,096,624 B** (−19.7%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,763,564 B** (−4.7%) |
-| GPU preview Wasm | 427,252 B | **233,236 B** |
-| GPU preview, gzip | — | **97,594 B** |
+| Engine Wasm | 12,565,851 B | **10,096,650 B** (−19.6%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,763,565 B** (−4.9%) |
+| GPU preview Wasm | 427,252 B | **233,245 B** |
+| GPU preview, gzip | — | **97,255 B** |
+
+The size rows were re-measured after the STL2STEP Browser rename on
+2026-12-10; the timing rows above are from the 2026-12-08 baseline.
 
 The before file had 10.62 MB of code, 1.63 MB of function names and 0.30 MB
 of data. `wasm-opt -O3` removes the names and tightens the code; `-Oz` is

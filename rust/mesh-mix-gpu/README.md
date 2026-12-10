@@ -1,6 +1,6 @@
 # mesh-mix-gpu
 
-WebGPU preview and mesh preflight for Mesh Mix-S2C.
+WebGPU preview and mesh preflight for STL2STEP Browser.
 
 This crate is separate from `mesh-mix-engine` on purpose:
 

@@ -1,5 +1,5 @@
 {
-  "name": "mesh-mix-s2c-browser",
+  "name": "stl2step-browser",
   "private": true,
   "description": "Browser build tooling: Wasm size optimization and browser acceptance tests.",
   "devDependencies": {

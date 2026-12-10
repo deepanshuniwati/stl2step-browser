@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/app-icon.png" alt="Mesh Mix-S2C" width="112">
+  <img src="docs/images/app-icon.png" alt="STL2STEP Browser" width="112">
 </p>
 
-<h1 align="center">Mesh Mix-S2C · Rust/WASM browser engine</h1>
+<h1 align="center">STL2STEP Browser · Rust/WASM engine</h1>
 
 <p align="center">
   <strong>STL → editable STEP, in the browser.</strong><br>
@@ -20,14 +20,16 @@
 
 ## What this build is
 
-This repository contains the browser build of Mesh Mix-S2C. It turns STL
-meshes into editable STEP solids using [`ogeom`](https://github.com/gilbertorconde/ogeom-rs),
-a pure-Rust B-rep kernel, compiled to WebAssembly and run in the page. No
-Pyodide, no OCP.wasm and no native child process are involved.
+This repository contains **STL2STEP Browser**, the browser build derived from
+the original Mesh Mix-S2C project. It turns STL meshes into editable STEP
+solids using [`ogeom`](https://github.com/gilbertorconde/ogeom-rs), a pure-Rust
+B-rep kernel, compiled to WebAssembly and run in the page. No Pyodide, no
+OCP.wasm and no native child process are involved.
 
 The browser engine is the only converter in this repository. Where the phase
 tables quote native reference times, those are historical verification
-measurements; the native engine is not bundled or required.
+measurements from the original Mesh Mix-S2C build; the native engine is not
+bundled or required.
 
 The work is organized as Phase 0–4 plus a performance/size optimization pass.
 Every phase gate and every complex-CAD row passes.
@@ -56,10 +58,10 @@ Every phase gate and every complex-CAD row passes.
 | 1M-triangle dense box | **6** | 24,000.00 | 0.94 s | 2.38 s |
 
 The browser result passes the Rust judge and STEP read-back. The **Native**
-column records the original reference measurement; that engine is not
-bundled. The original phase verification also checked the browser STEP with
-OCP and the native judge. The bevel gear has no native face count because the
-native reference conversion timed out.
+column records the original Mesh Mix-S2C reference measurement; that engine is
+not bundled. The original phase verification also checked the browser STEP
+with OCP and the native judge. The bevel gear has no native face count because
+the native reference conversion timed out.
 
 ## Features added
 
@@ -81,20 +83,20 @@ native reference conversion timed out.
 - **Faster builds and smaller downloads.** Library-only Wasm builds, a fast
   local profile, `wasm-opt -O3`, gzip/brotli serving and a versioned cache.
 
-## From the original build
+## From the original Mesh Mix-S2C build
 
-These comparison renders are from the original 1.6 build. They show the kind
-of clean CAD output the engine aims for; the current Rust/WASM numbers are in
-the phase tables above.
+These comparison renders are from the original Mesh Mix-S2C 1.6 build. They
+show the kind of clean CAD output the engine aims for; the current Rust/WASM
+numbers are in the phase tables above.
 
 | | |
 |:--:|:--:|
 | <img src="docs/images/compare_rim.png" alt="Printed hub comparison" width="100%"> | <img src="docs/images/compare_mount.png" alt="Headrest mount comparison" width="100%"> |
 | **Printed hub** — 2,243 smooth patches in 1.5.1 → **214 CAD faces** in 1.6.0 | **OpenSCAD headrest mount** — 2,156 patches → **182 faces** |
 | <img src="docs/images/compare_scan_plate_noisy.png" alt="Noisy scanned plate comparison" width="100%"> | <img src="docs/images/compare_cad_bevel_gear.png" alt="Bevel gear comparison" width="100%"> |
-| **Noisy scanned plate** — 443 patches → **13 faces**, counterbore kept as true cylinders | **Bevel gear** — 662 strips → **5 faces** in the original build; current Rust build: **12 faces with the central bore** |
+| **Noisy scanned plate** — 443 patches → **13 faces**, counterbore kept as true cylinders | **Bevel gear** — 662 strips → **5 faces** in the original Mesh Mix-S2C build; current Rust build: **12 faces with the central bore** |
 | <img src="docs/images/compare_cad_cam_fillet.png" alt="Cam fillet comparison" width="100%"> | <img src="docs/images/compare_tire.png" alt="Tractor tire comparison" width="100%"> |
-| **Cam with a rounded edge** — 55 pieces → **8 faces** in the original build; current Rust build: **4 exact faces** | **Tractor tire** — 1,186 faces → **610 faces**, straight borders between tread faces |
+| **Cam with a rounded edge** — 55 pieces → **8 faces** in the original Mesh Mix-S2C build; current Rust build: **4 exact faces** | **Tractor tire** — 1,186 faces → **610 faces**, straight borders between tread faces |
 
 ### Browser preview
 
@@ -111,22 +113,24 @@ the phase tables above.
 | Complex browser suite | **9/9 models pass** |
 | Full browser suite, documented static server | **17/17 pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **10.10 MB** raw · **3.76 MB gzip** · cache `?v=32` |
+| Engine Wasm | **10.10 MB** raw · **3.76 MB gzip** · cache `?v=33` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |
 
 ## What's next — Phase 5
 
-**General recognition and kernel performance.**
+**General recognition and kernel performance.** The detailed plan, targets and
+acceptance criteria are in [`PHASE5.md`](rust/mesh-mix-engine/PHASE5.md).
 
 1. **Bracket blend-first.** Try the verified blend candidate before general
    recognition when a cheap fillet-network signature matches; the bracket
    currently spends about 6.7 s on the general result that the 3.2 s blend
    candidate replaces.
-2. **Wavy freeform recognition.** The 20.6 s wavy cost is inside
-   `ogeom-recon`; `sweeps = false` is fast but produces 12,288 faceted faces,
-   so this needs kernel work or a dedicated freeform-prism fast path.
+2. **Wavy freeform recognition.** The wavy conversion is still about 115 s,
+   dominated by `ogeom-recon`; `sweeps = false` is fast but produces 12,288
+   faceted faces, so this needs kernel work or a dedicated freeform-prism
+   fast path.
 3. **Scan conversion speed.** A full 382k-triangle scan still exceeds the
    30-minute limit; recognition, not the judge, is the bottleneck.
 4. **SIMD and lazy loading.** Test `+simd128` on the numeric paths, and split
@@ -136,6 +140,7 @@ the phase tables above.
    engine recognizes but the browser fast paths do not yet cover.
 
 Known limits are tracked in [`PERF.md`](rust/mesh-mix-engine/PERF.md),
+[`PHASE5.md`](rust/mesh-mix-engine/PHASE5.md),
 [`PHASE2.md`](rust/mesh-mix-engine/PHASE2.md),
 [`PHASE4_VERIFY.md`](rust/mesh-mix-engine/PHASE4_VERIFY.md) and
 [`SWEEP.md`](rust/mesh-mix-engine/SWEEP.md).
@@ -176,6 +181,7 @@ Deeper notes: [`PROFILE.md`](rust/mesh-mix-engine/PROFILE.md),
 [`PHASE3.md`](rust/mesh-mix-engine/PHASE3.md),
 [`PHASE4.md`](rust/mesh-mix-engine/PHASE4.md),
 [`PHASE4_VERIFY.md`](rust/mesh-mix-engine/PHASE4_VERIFY.md),
+[`PHASE5.md`](rust/mesh-mix-engine/PHASE5.md),
 [`PERF.md`](rust/mesh-mix-engine/PERF.md),
 [`ENCLOSURE.md`](rust/mesh-mix-engine/ENCLOSURE.md),
 [`ROUNDS.md`](rust/mesh-mix-engine/ROUNDS.md),
@@ -192,8 +198,9 @@ configured for the JavaScript UI and activates when code scanning is available
 
 ## License and credits
 
-Mesh Mix-S2C is free and open-source software under the **GNU Affero General
-Public License v3.0** (AGPL-3.0). See [`LICENSE`](LICENSE) and
+STL2STEP Browser is free and open-source software under the **GNU Affero
+General Public License v3.0** (AGPL-3.0). It is derived from the original
+Mesh Mix-S2C project. See [`LICENSE`](LICENSE) and
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 Copyright © 2026 Tuna-The-First, Duvdivan and Claude (Anthropic's AI

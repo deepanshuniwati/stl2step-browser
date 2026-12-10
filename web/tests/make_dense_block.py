@@ -14,7 +14,7 @@ FACET = Struct("<12fH")
 def write_stl(path):
     axes = [[size * i / n for i in range(n + 1)] for size, n in zip(SPANS, SUBDIVISIONS)]
     with Path(path).open("wb") as stream:
-        stream.write(b"Mesh Mix-S2C dense block".ljust(80, b"\0"))
+        stream.write(b"STL2STEP Browser dense block".ljust(80, b"\0"))
         stream.write(pack("<I", TRIANGLE_COUNT))
         for axis, size in enumerate(SPANS):
             u, v = (axis + 1) % 3, (axis + 2) % 3

@@ -1,4 +1,4 @@
-# Mesh Mix-S2C browser engine (Rust/WASM)
+# STL2STEP Browser engine (Rust/WASM)
 
 The converter is a **Rust engine compiled to WebAssembly**. It uses
 [`ogeom`](https://github.com/gilbertorconde/ogeom-rs), a pure-Rust B-rep
@@ -135,6 +135,6 @@ The complex-CAD phase results and known limits are in
 
 ## License
 
-Mesh Mix-S2C is licensed under AGPL-3.0. See [`LICENSE`](../LICENSE),
+STL2STEP Browser is licensed under AGPL-3.0. See [`LICENSE`](../LICENSE),
 [`NOTICE.md`](../NOTICE.md) and
 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).

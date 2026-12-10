@@ -402,7 +402,7 @@ pub fn convert_stl_bytes_with_progress_hint(
 
     progress("writing STEP");
     let stage = Instant::now();
-    document.add_part("Mesh Mix-S2C", out.shape.clone());
+    document.add_part("STL2STEP Browser", out.shape.clone());
     let text = ogeom::io::write_step(&document, tol)
         .map_err(|error| format!("STEP export failed: {error}"))?;
     timings.write_ms = elapsed_ms(stage);
