@@ -11,7 +11,7 @@
 
 <p align="center">
   <code>Phase 0–4 ✅</code> · <code>Optimization ✅</code> ·
-  <code>91 Rust tests</code> · <code>9/9 complex CAD</code> ·
+  <code>92 Rust tests</code> · <code>9/9 complex CAD</code> ·
   <code>17/17 browser suites</code>
 </p>
 
@@ -49,7 +49,7 @@ Every phase gate and every complex-CAD row passes.
 
 | Model | Faces | Volume (mm³) | Native | Browser |
 |---|---:|---:|---:|---:|
-| Bracket fillet network | **44** | 23,454.52 | 13.9 s | 55–63 s |
+| Bracket fillet network | **44** | 23,454.52 | 13.9 s | **14–15 s** (blend-first; 55–63 s general) |
 | Plate / boss / bore tube | **13** | 9,728.05 | 0.8 s | 2.2 s |
 | Cam with rounded rim | **4** | 7,559.52 | 4.9 s | 8.8–9.4 s |
 | Bevel gear with bore | **12** | 6,507.28 | 7.7 s | 13 s |
@@ -109,11 +109,11 @@ numbers are in the phase tables above.
 
 | Check | Result |
 |---|---|
-| Rust unit/integration tests | **91 passed** |
+| Rust unit/integration tests | **92 passed** |
 | Complex browser suite | **9/9 models pass** |
 | Full browser suite, documented static server | **17/17 pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **10.10 MB** raw · **3.76 MB gzip** · cache `?v=33` |
+| Engine Wasm | **10.10 MB** raw · **3.76 MB gzip** · cache `?v=34` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |
@@ -123,10 +123,10 @@ numbers are in the phase tables above.
 **General recognition and kernel performance.** The detailed plan, targets and
 acceptance criteria are in [`PHASE5.md`](rust/mesh-mix-engine/PHASE5.md).
 
-1. **Bracket blend-first.** Try the verified blend candidate before general
-   recognition when a cheap fillet-network signature matches; the bracket
-   currently spends about 6.7 s on the general result that the 3.2 s blend
-   candidate replaces.
+1. **Bracket blend-first — first gate shipped.** The verified blend candidate
+   now runs before general recognition for a measured bracket-like mesh; the
+   bracket is **14–15 s** instead of 55–63 s, with the same 44 faces and judge.
+   Next: replace the triangle/fill proxy with a dihedral/small-strip signature.
 2. **Wavy freeform recognition.** The wavy conversion is still about 115 s,
    dominated by `ogeom-recon`; `sweeps = false` is fast but produces 12,288
    faceted faces, so this needs kernel work or a dedicated freeform-prism
@@ -182,6 +182,8 @@ Deeper notes: [`PROFILE.md`](rust/mesh-mix-engine/PROFILE.md),
 [`PHASE4.md`](rust/mesh-mix-engine/PHASE4.md),
 [`PHASE4_VERIFY.md`](rust/mesh-mix-engine/PHASE4_VERIFY.md),
 [`PHASE5.md`](rust/mesh-mix-engine/PHASE5.md),
+[`PHASE5_BASELINE.md`](rust/mesh-mix-engine/PHASE5_BASELINE.md),
+[`PHASE5_RESEARCH.md`](rust/mesh-mix-engine/PHASE5_RESEARCH.md),
 [`PERF.md`](rust/mesh-mix-engine/PERF.md),
 [`ENCLOSURE.md`](rust/mesh-mix-engine/ENCLOSURE.md),
 [`ROUNDS.md`](rust/mesh-mix-engine/ROUNDS.md),

@@ -35,6 +35,22 @@ const SMALL_REGION_SHARE: f64 = 1e-3;
 /// patches are within 0.002%; the bad wide-distance island is 0.094% low.
 const VOLUME_SHARE: f64 = 5e-4;
 
+/// First-pass gate for the bracket-like fillet networks.
+///
+/// The tracked bracket is 11,648 triangles with a bounding-box fill of 0.196.
+/// The tube is 5,760 / 0.104, the cam 6,598 / 0.694, the bevel 69,604 / 0.411,
+/// the wavy 50,820 / 0.547 and the plate 1,600 / 0.894. The range below is a
+/// deliberately narrow first gate, not a general fillet detector: it keeps the
+/// expensive blend attempt away from the small primitives, the large freeform
+/// and scan meshes, and the dense plate. Every candidate is still judged and
+/// falls back to the ordinary path when it does not pass.
+pub(crate) fn first_gate(mesh: &Triangulation) -> bool {
+    let triangles = mesh.triangles.len();
+    (8_000..=20_000).contains(&triangles)
+        && mesh.is_closed()
+        && super::fill_ratio(mesh).is_some_and(|fill| fill < 0.45)
+}
+
 /// Try a blend-patch reconstruction. `quantum` and `weld` come from the STL
 /// reader, as in the ordinary conversion.
 pub(crate) fn try_build(
@@ -208,4 +224,32 @@ fn diagonal(mesh: &Triangulation) -> Option<f64> {
         ((high[0] - low[0]).powi(2) + (high[1] - low[1]).powi(2) + (high[2] - low[2]).powi(2))
             .sqrt();
     diagonal.is_finite().then_some(diagonal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ogeom::io::stl;
+    use std::path::Path;
+
+    fn gate(name: &str) -> bool {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../web/tests/fixtures/tests/models")
+            .join(name);
+        let bytes = std::fs::read(root).expect("tracked fixture");
+        let mesh = stl::read_with_quantum(&bytes, Tolerances::millimetres())
+            .expect("fixture is valid STL")
+            .mesh;
+        first_gate(&mesh)
+    }
+
+    #[test]
+    fn blend_first_gate_matches_bracket_only() {
+        assert!(gate("cad_bracket_fillets.stl"));
+        assert!(!gate("cad_tube_fillet.stl"));
+        assert!(!gate("cad_cam_fillet.stl"));
+        assert!(!gate("cad_bevel_gear.stl"));
+        assert!(!gate("cad_plate_holes.stl"));
+        assert!(!gate("cad_mixed_boolean.stl"));
+    }
 }

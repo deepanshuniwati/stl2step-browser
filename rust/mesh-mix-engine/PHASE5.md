@@ -1,12 +1,26 @@
 # Phase 5 — general recognition and kernel performance
 
-Status: planned, not started.
+Status: in progress — baseline measured, research complete, first blend-first
+gate shipped.
 Scope: **STL2STEP Browser** (the browser-only build; formerly Mesh Mix-S2C).
 Baseline date: 2026-12-10, release profile, Chrome through the Playwright CLI.
 
 Phase 0–4 and the size/speed optimization pass are complete. Phase 5 is about
 the remaining recognition and kernel limits, not the UI, packaging or browser
 plumbing.
+
+## Progress (2026-12-10)
+
+- Added [`web/tests/browser-bench.js`](../../web/tests/browser-bench.js) and
+  measured the first baseline in [`PHASE5_BASELINE.md`](PHASE5_BASELINE.md).
+- Surveyed comparable mesh-to-STEP projects and performance ideas in
+  [`PHASE5_RESEARCH.md`](PHASE5_RESEARCH.md).
+- Shipped the first M4 gate: `shapes/blend.rs::first_gate` runs the verified
+  blend candidate before general recognition for a measured bracket-like
+  mesh. Bracket: **55.4 s → 14.4–14.8 s**, 44 faces, judge passing.
+- Current tests: **92 Rust tests**, **17/17 browser**, **9/9 complex CAD**.
+- Still missing: the owner's full 382k-triangle scan and internal
+  `ogeom-recon` stage counters.
 
 ## Why this phase exists
 
@@ -17,7 +31,7 @@ cases still decide whether it is practical for real work:
 |---|---|---:|
 | Full 382k-triangle scan | exceeds the 30-minute test timeout | recognition, not the judge, is the bottleneck |
 | Wavy freeform | about 115 s total; about 100 s in recognition | 4 CAD faces, judge passes |
-| Bracket fillet network | 55–63 s total; general recognition about 6.7 s vs a 3.2 s blend candidate | 44 faces, judge passes |
+| Bracket fillet network | 55.4 s before the gate (40.4 s general + 12.8 s blend); **14.4–14.8 s after the first blend-first gate** | 44 faces, judge passes |
 
 The other complex cases are already within a useful range:
 
@@ -29,7 +43,7 @@ The other complex cases are already within a useful range:
 | Ruled tapered boss | 1.3 s | 11 |
 | 1M-triangle dense box | 2.38 s | 6 |
 
-The baseline test run is 91 Rust tests and the 17-test browser suite. Every
+The current test run is 92 Rust tests and the 17-test browser suite. Every
 Phase 5 change must keep those passing and keep the judge and STEP read-back
 results at least as good as the baseline.
 
@@ -69,10 +83,12 @@ Goal: make recognition cost visible and repeatable before changing the engine.
   (exact or brute-force face/volume checks, saved STEP read back, another
   library for a small case).
 - Deliver `PHASE5_BASELINE.md` with the table and the two or three dominant
-  hotspots.
+  hotspots. The first version is in [`PHASE5_BASELINE.md`](PHASE5_BASELINE.md).
 
 Acceptance: repeatable baseline, no engine changes, top hotspots identified
-with evidence. Report the baseline before starting M2.
+with evidence. Report the baseline before starting M2. The browser baseline is
+done; the native `regions_find`/`regions_build` split and the 382k scan
+counters remain.
 
 ### M2 — Scan conversion speed
 
@@ -136,21 +152,28 @@ Risks: freeform fitting is the least predictable part of the kernel. If the
 fast path cannot hold the 4-face result, keep the general path and report the
 measured ceiling rather than shipping a degraded result.
 
-### M4 — Bracket blend-first
+### M4 — Bracket blend-first (first gate shipped)
 
 Goal: use the verified blend candidate before general recognition when a cheap
 fillet-network signature matches, instead of paying for the general result
 first.
 
-- The existing blend candidate is about 3.2 s vs about 6.7 s for the general
-  result. The gate must be cheap enough that non-bracket meshes do not pay for
-  it.
-- Run the blend candidate first only when the signature matches; fall back to
-  the current order on any failure.
-- Keep the 44-face result, volume 23,454.52 mm³, judge and STEP read-back.
+- The baseline bracket was 55.4 s: 40.4 s general recognition followed by
+  12.8 s for the blend candidate. The general result has 487 faces; the blend
+  candidate has the correct 44.
+- The first gate is in `shapes/blend.rs::first_gate`: 8k–20k triangles, a
+  closed mesh, and a bounding-box fill below 0.45. On the tracked fixtures it
+  selects the bracket and rejects the tube, cam, bevel, plate, mixed, wavy and
+  scan cases.
+- `lib.rs` now runs the blend candidate first when the gate matches, judges it
+  with the same rules and accepts it only at or below 100 faces. Any failure
+  falls through to the ordinary path.
+- Measured: **14.4–14.8 s**, `recognize_ms = 0`, `method = blend`, 44 faces,
+  volume 23,454.52 mm³, judge and STEP read-back pass.
 
-Acceptance: bracket time measurably lower, 44 faces, same volume and judge,
-full suite passes. Gate cases (non-bracket fillet meshes) must not regress.
+Acceptance met for the first gate. Next: replace the triangle/fill proxy with
+a dihedral/small-strip signature, and verify against non-bracket fillet
+meshes. The gate must not make other models pay for a failed blend attempt.
 
 ### M5 — SIMD, lazy loading and transfer size
 
@@ -195,6 +218,16 @@ read-back, full suite. Do not merge a detector that only works on one fixture.
 4. M4 bracket blend-first — report.
 5. M5 SIMD/lazy loading — report only if the measurements justify it.
 6. M6 design intent — one feature at a time, with a checkpoint after each.
+
+The first measurements and the GitHub survey revised the order:
+
+1. Finish M1: add internal counters and measure the real 382k scan.
+2. Refine the M4 gate with a dihedral/small-strip signature.
+3. Prototype the ogeom browser thread pool behind a flag, with a single-thread
+   fallback and COOP/COEP handling.
+4. Implement the freeform revolution fast path for wavy.
+5. Fix scan merge/split scaling and add face-count control.
+6. Then M5 SIMD/lazy loading and M6 design intent.
 
 Do not start M2/M3 engine changes before M1 is reviewed. Do not merge a
 performance change on timing alone; the judge, STEP read-back and face/volume

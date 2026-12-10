@@ -28,13 +28,14 @@ codegen unit.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **10,096,650 B** (−19.6%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,763,565 B** (−4.9%) |
+| Engine Wasm | 12,565,851 B | **10,088,944 B** (−19.7%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,763,466 B** (−4.9%) |
 | GPU preview Wasm | 427,252 B | **233,245 B** |
 | GPU preview, gzip | — | **97,255 B** |
 
-The size rows were re-measured after the STL2STEP Browser rename on
-2026-12-10; the timing rows above are from the 2026-12-08 baseline.
+The size rows were re-measured after the STL2STEP Browser rename and the first
+Phase 5 blend-first gate on 2026-12-10; the timing rows above are from the
+2026-12-08 baseline.
 
 The before file had 10.62 MB of code, 1.63 MB of function names and 0.30 MB
 of data. `wasm-opt -O3` removes the names and tightens the code; `-Oz` is
@@ -97,16 +98,18 @@ It accepts rotated boxes too and rejects a dense box with a missing triangle.
 
 | Case | Native | Browser |
 |---|---:|---:|
-| Bracket fillet network (44 faces) | 13.9 s | 55–59 s |
+| Bracket fillet network (44 faces) | 13.9 s | **14–15 s** (blend-first; 55–59 s before the gate) |
 | Bevel gear (12 faces) | 8.1 s | 12–13 s |
 | Tube (13 faces) | 0.9 s | 2.2 s |
 | Wavy freeform (4 faces) | 26–32 s | 118 s |
 
-The bracket spends about 6.7 s in the general recognizer before the 3.2 s
-blend candidate replaces its 487-face result. Running a cheaply gated blend
-candidate first is the next bracket win. The wavy spends 20.6 s in
-`ogeom-recon`; `sweeps = false` is much faster but returns 12,288 faceted
-faces, so that is a kernel-side optimization, not an engine switch.
+The first Phase 5 gate now runs the blend candidate before the general
+recognizer for a measured bracket-like mesh; the browser bracket is 14–15 s
+instead of 55–59 s, and the general 487-face build is skipped. The gate is a
+triangle-count/fill proxy and should be refined with a dihedral/small-strip
+signature. The wavy spends 20.6 s in `ogeom-recon`; `sweeps = false` is much
+faster but returns 12,288 faceted faces, so that is a kernel-side
+optimization, not an engine switch.
 
 ## What was not changed
 

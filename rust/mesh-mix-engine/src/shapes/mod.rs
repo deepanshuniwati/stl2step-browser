@@ -55,7 +55,7 @@ pub(crate) fn try_build(
 }
 
 /// The signed volume's share of the bounding box, if the box is not degenerate.
-fn fill_ratio(mesh: &Triangulation) -> Option<f64> {
+pub(crate) fn fill_ratio(mesh: &Triangulation) -> Option<f64> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for point in &mesh.positions {

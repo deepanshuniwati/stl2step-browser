@@ -100,11 +100,12 @@ npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-cad-comp
 | `browser-judge-wavy.js` | 50,820-triangle freeform wall |
 | `browser-rust-all.js` | Engine-only worker run over seven fixtures |
 | `browser-rust-recovery.js` | Timeout/cancel recovery and a dense block |
-| `browser-bracket.js` | The slow 44-face bracket case |
+| `browser-bracket.js` | The 44-face bracket blend-first regression case |
 
-The full suite takes a few minutes; the 50k wavy wall and the bracket are the
-longest cases. WebGPU tests need a browser/GPU that supports WebGPU; the
-fallback test does not.
+The full suite takes a few minutes; the 50k wavy wall is the longest case. The
+bracket is now about 15 s after the blend-first gate. `browser-bench.js` is the
+Phase 5 baseline harness; it is not part of the acceptance loop. WebGPU tests
+need a browser/GPU that supports WebGPU; the fallback test does not.
 
 The GitHub workflow runs the Rust tests, builds the Wasm, prepares fixtures
 and runs the core browser tests. It deploys the app to GitHub Pages from

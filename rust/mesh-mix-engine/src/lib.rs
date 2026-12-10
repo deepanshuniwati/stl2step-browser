@@ -216,6 +216,44 @@ pub fn convert_stl_bytes_with_progress_hint(
             hinted = Some((document, out));
         }
     }
+
+    let judge_tolerance = 5e-4 * diagonal(&mesh) * 0.98;
+    let mut method = "cad";
+    let mut blend_verdict: Option<Verdict> = None;
+    let mut blend_first_used = false;
+    // The measured bracket-like gate lets the blend candidate run before the
+    // expensive general recognition. The candidate still has to pass the same
+    // judge and stay at or below 100 faces; otherwise the ordinary path runs.
+    if hinted.is_none() && shapes::blend::first_gate(&mesh) {
+        progress("trying blend patches first");
+        let blend_start = Instant::now();
+        if let Some((blend_document, blend_solid)) =
+            shapes::blend::try_build(&mesh, tol, options.quantum, Some(weld))
+        {
+            let blend_judge_start = Instant::now();
+            let candidate = judge(
+                &blend_document,
+                &blend_solid.shape,
+                &mesh,
+                judge_tolerance,
+                weld,
+                JudgeOptions {
+                    clean: false,
+                    points: None,
+                    recheck: true,
+                },
+            );
+            timings.judge_ms = elapsed_ms(blend_judge_start);
+            if candidate.fit_ok && candidate.ok && blend_solid.report.faces <= 100 {
+                hinted = Some((blend_document, blend_solid));
+                blend_verdict = Some(candidate);
+                blend_first_used = true;
+                method = "blend";
+            }
+        }
+        timings.blend_ms = elapsed_ms(blend_start);
+    }
+
     // Fast path first. Only a shape that is open or cannot be recognised is
     // handed to the repair pipeline.
     let (mut document, mut out) = if let Some(pair) = hinted {
@@ -266,14 +304,15 @@ pub fn convert_stl_bytes_with_progress_hint(
 
     progress("checking result against the mesh");
     let judge_start = Instant::now();
-    let judge_tolerance = 5e-4 * diagonal(&mesh) * 0.98;
-    let dense_box = out.report.faces == 6 && box_like(&mesh, judge_tolerance);
+    let dense_box = !blend_first_used && out.report.faces == 6 && box_like(&mesh, judge_tolerance);
     let judge_options = JudgeOptions {
         clean: dense_box,
         points: dense_box.then_some(30_000),
         recheck: !dense_box,
     };
-    let mut verdict = if dense_box {
+    let mut verdict = if let Some(precomputed) = blend_verdict {
+        precomputed
+    } else if dense_box {
         Verdict::exact_box(judge_tolerance)
     } else {
         judge(
@@ -285,14 +324,15 @@ pub fn convert_stl_bytes_with_progress_hint(
             judge_options,
         )
     };
-    timings.judge_ms = elapsed_ms(judge_start);
-    let mut method = "cad";
+    if !blend_first_used {
+        timings.judge_ms = elapsed_ms(judge_start);
+    }
     let mut fallback = None;
     // A fillet network can leave hundreds of small planar strips. Try the
     // public region-union + patch candidate when the ordinary result is
     // face-heavy; the candidate must pass the same judge and a close volume
     // check before it replaces anything.
-    if verdict.fit_ok && out.report.faces > 100 && out.report.faces <= 1_500 {
+    if !blend_first_used && verdict.fit_ok && out.report.faces > 100 && out.report.faces <= 1_500 {
         progress("trying blend patches");
         let blend_start = Instant::now();
         if let Some((blend_document, blend_solid)) =
@@ -317,7 +357,7 @@ pub fn convert_stl_bytes_with_progress_hint(
                 fast_path = None;
             }
         }
-        timings.blend_ms = elapsed_ms(blend_start);
+        timings.blend_ms += elapsed_ms(blend_start);
     }
     if !verdict.fit_ok {
         // The CAD result did not follow the mesh. Try the exact faceted
