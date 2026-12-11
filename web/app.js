@@ -1,4 +1,4 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=36";
+import {setupGpuPreview} from "./gpu-preview.js?v=37";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -8,7 +8,7 @@ const sampleButton = document.querySelector("#sample");
 const cancelButton = document.querySelector("#cancel");
 const status = document.querySelector("#status");
 const download = document.querySelector("#download");
-const maxBinaryStlBytes = 84 + 50 * 1_000_000;
+const maxBinaryStlBytes = 84 + 60 * 1_000_000;
 const format = new Intl.NumberFormat(undefined, {maximumFractionDigits: 6});
 
 let rustEngine;
@@ -163,7 +163,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=36");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=37");
   if (token !== runToken) throw new Error("Cancelled.");
   const engine = takeIdleEngine();
   rustEngine = engine;
@@ -206,7 +206,7 @@ function cancelCurrent() {
 function validateFile(file) {
   if (!/\.stl$/i.test(file.name)) throw new Error("Choose an STL file (.stl).");
   if (file.size > maxBinaryStlBytes) {
-    throw new Error("Choose an STL with at most 1 million triangles (50 MB as binary STL).");
+    throw new Error("Choose an STL of at most 60 MB (about 1.2 million binary triangles).");
   }
 }
 
@@ -236,7 +236,7 @@ async function inspectFile(file) {
   try {
     validateFile(file);
     const bytes = await file.arrayBuffer();
-    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=36");
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=37");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
     request.engine = engine;

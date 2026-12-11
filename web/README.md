@@ -66,6 +66,12 @@ and check the input dimensions before converting. STEP files and result
 measurements use millimeters. The result labels identify reconstructed solids,
 faceted output and warnings from the solid or fidelity checks.
 
+The picker accepts binary STL up to 60 MB (about 1.2 million triangles). Before
+recognition, a closed edge-manifold mesh at 500,000+ triangles is checked for
+topology. Genus 2 or more is refused with a clear message because the general
+recognizer is far too slow in the browser at that size. Boxes, cylinders,
+cones, tori and the 1M-triangle dense box still take their normal fast paths.
+
 ## Test fixtures
 
 The complex CAD fixtures are tracked in `web/tests/fixtures/` so the browser

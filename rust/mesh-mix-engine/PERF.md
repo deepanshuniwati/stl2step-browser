@@ -28,8 +28,8 @@ codegen unit.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **9,738,203 B** (−22.5%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,649,243 B** (−7.8%) |
+| Engine Wasm | 12,565,851 B | **9,740,302 B** (−22.5%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,649,095 B** (−7.8%) |
 | GPU preview Wasm | 427,252 B | **232,700 B** |
 | GPU preview, gzip | — | **97,157 B** |
 

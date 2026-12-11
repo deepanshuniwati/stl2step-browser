@@ -18,7 +18,10 @@ plumbing.
 - Shipped the first M4 gate: `shapes/blend.rs::first_gate` runs the verified
   blend candidate before general recognition for a measured bracket-like
   mesh. Bracket: **55.4 s → 14.4–14.8 s**, 44 faces, judge passing.
-- Current tests: **92 Rust tests**, **18/18 browser**, **9/9 complex CAD**.
+- Shipped the complexity guard: closed genus ≥2 meshes at 500,000+ triangles
+  stop before recognition. A 1.05M-triangle coil test now returns a clear
+  message in about 3 s instead of running into the browser timeout.
+- Current tests: **94 Rust tests**, **18/18 browser**, **9/9 complex CAD**.
 - Still missing: the owner's full 382k-triangle scan and internal
   `ogeom-recon` stage counters.
 
@@ -43,7 +46,7 @@ The other complex cases are already within a useful range:
 | Ruled tapered boss | 1.3 s | 11 |
 | 1M-triangle dense box | 2.38 s | 6 |
 
-The current test run is 92 Rust tests and the 18-test browser suite. Every
+The current test run is 94 Rust tests and the 18-test browser suite. Every
 Phase 5 change must keep those passing and keep the judge and STEP read-back
 results at least as good as the baseline.
 
@@ -115,7 +118,7 @@ Acceptance:
 - judge `within2 >= 0.99` (or the existing scan-kind threshold) and `ok`;
 - face count and volume are stable against the reference result;
 - the full 18-test browser suite passes;
-- no increase in peak browser memory that would break the 50 MB input limit.
+- no increase in peak browser memory that would break the 60 MB input limit.
 
 Risks: scan meshes are noisy, so aggressive merging can lose real features.
 Every candidate must be checked against the judge; a faceted fallback stays

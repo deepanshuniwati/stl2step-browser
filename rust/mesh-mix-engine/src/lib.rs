@@ -149,6 +149,66 @@ fn diagonal(mesh: &Triangulation) -> f64 {
         .sqrt()
 }
 
+/// A closed mesh this large with genus two or more is refused before
+/// recognition. The general path takes minutes in native code and far longer
+/// in the browser's Wasm build, while every single-primitive fast path is
+/// genus zero or one.
+const COMPLEX_MESH_TRIANGLES: usize = 500_000;
+
+/// The Euler characteristic of a closed, edge-manifold triangle mesh.
+///
+/// `None` when the mesh is open or an edge is not shared by exactly two
+/// triangles: the count is only exact for a closed manifold.
+fn closed_manifold_euler_characteristic(mesh: &Triangulation) -> Option<i64> {
+    if !mesh.is_closed() {
+        return None;
+    }
+    let mut edges = Vec::with_capacity(mesh.triangles.len().saturating_mul(3));
+    for triangle in &mesh.triangles {
+        for step in 0..3 {
+            let a = triangle[step];
+            let b = triangle[(step + 1) % 3];
+            let (low, high) = if a < b { (a, b) } else { (b, a) };
+            edges.push((u64::from(low) << 32) | u64::from(high));
+        }
+    }
+    edges.sort_unstable();
+    let mut unique = 0_i64;
+    let mut index = 0;
+    while index < edges.len() {
+        let mut next = index + 1;
+        while next < edges.len() && edges[next] == edges[index] {
+            next += 1;
+        }
+        if next - index != 2 {
+            return None;
+        }
+        unique += 1;
+        index = next;
+    }
+    Some(mesh.positions.len() as i64 - unique + mesh.triangles.len() as i64)
+}
+
+/// The refusal for a mesh too large and topologically complex for the browser
+/// path, or `None` when the mesh may proceed. `triangle_floor` is a parameter
+/// so the topology check can be tested on the small tracked fixtures.
+fn complex_mesh_error(mesh: &Triangulation, triangle_floor: usize) -> Option<String> {
+    if mesh.triangles.len() < triangle_floor {
+        return None;
+    }
+    let euler = closed_manifold_euler_characteristic(mesh)?;
+    if euler >= 0 {
+        return None;
+    }
+    let genus = (3 - euler) / 2;
+    Some(format!(
+        "This mesh is too complex for browser conversion: {} triangles with genus {}. \
+         Reduce the triangle count or export a simpler CAD model.",
+        mesh.triangles.len(),
+        genus
+    ))
+}
+
 /// Convert a binary or ASCII STL to STEP.
 ///
 /// Returns the STEP bytes and a small JSON report. The caller must treat the
@@ -202,6 +262,12 @@ fn convert_scaled_stl(
                 point.y * mm_per_unit,
                 point.z * mm_per_unit,
             );
+        }
+    }
+    if mesh.triangles.len() >= COMPLEX_MESH_TRIANGLES {
+        progress("checking mesh complexity");
+        if let Some(message) = complex_mesh_error(&mesh, COMPLEX_MESH_TRIANGLES) {
+            return Err(message);
         }
     }
     let quantum = stl_mesh.quantum * mm_per_unit;
@@ -637,4 +703,44 @@ pub fn convert_with_units(
     convert_scaled_stl(bytes, hint, mm_per_unit, &mut report)
         .map(|(step, report)| Conversion { step, report })
         .map_err(|error| JsValue::from_str(&error))
+}
+
+#[cfg(test)]
+mod complexity_tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    fn fixture(relative: &str) -> Triangulation {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../web/tests/fixtures")
+            .join(relative);
+        let bytes =
+            fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        stl::read_with_quantum(&bytes, Tolerances::millimetres())
+            .expect("the tracked fixture reads")
+            .mesh
+    }
+
+    #[test]
+    fn euler_characteristic_matches_closed_fixtures() {
+        let box_mesh = fixture("output/playwright/box-primitive.stl");
+        assert_eq!(closed_manifold_euler_characteristic(&box_mesh), Some(2));
+        let torus_mesh = fixture("output/playwright/torus-2560.stl");
+        assert_eq!(closed_manifold_euler_characteristic(&torus_mesh), Some(0));
+        let plate_mesh = fixture("tests/models/cad_plate_holes.stl");
+        assert_eq!(closed_manifold_euler_characteristic(&plate_mesh), Some(-8));
+    }
+
+    #[test]
+    fn complex_guard_refuses_high_genus_but_not_boxes_or_tori() {
+        let plate_mesh = fixture("tests/models/cad_plate_holes.stl");
+        let message = complex_mesh_error(&plate_mesh, 0).expect("genus 5 is refused");
+        assert!(message.contains("genus 5"), "{message}");
+        let box_mesh = fixture("output/playwright/box-primitive.stl");
+        assert!(complex_mesh_error(&box_mesh, 0).is_none());
+        let torus_mesh = fixture("output/playwright/torus-2560.stl");
+        assert!(complex_mesh_error(&torus_mesh, 0).is_none());
+        assert!(complex_mesh_error(&plate_mesh, 1_000_000).is_none());
+    }
 }

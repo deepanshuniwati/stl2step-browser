@@ -43,8 +43,9 @@ Out of scope:
 
 - browser or operating-system vulnerabilities;
 - denial of service caused by intentionally oversized or adversarial local
-  files beyond the documented 1M-triangle/50 MB limit (the conversion is
-  client-side and the worker can be cancelled);
+  files beyond the documented 60 MB limit (about 1.2 million binary triangles);
+  the conversion is client-side, the worker can be cancelled, and large
+  genus ≥2 meshes are refused before recognition;
 - reports that only affect the retired native/desktop product;
 - social engineering or physical access.
 
@@ -54,6 +55,8 @@ Out of scope:
   external scripts, no `innerHTML` or `eval` in the UI.
 - A frame guard for hosts that cannot set `frame-ancestors` headers.
 - Static hosting only; no server-side conversion or file upload.
+- A topology guard refuses closed edge-manifold meshes at 500,000+ triangles
+  with genus ≥2 before recognition, instead of waiting for the worker timeout.
 - The local server binds to `127.0.0.1`, rejects non-local `Host` headers,
   blocks directory listings and confines resolved paths to the repository.
 - GitHub Actions use least-privilege permissions, pinned action commits and

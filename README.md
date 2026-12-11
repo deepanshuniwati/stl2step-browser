@@ -11,7 +11,7 @@
 
 <p align="center">
   <code>Phase 0–4 ✅</code> · <code>Optimization ✅</code> ·
-  <code>92 Rust tests</code> · <code>9/9 complex CAD</code> ·
+  <code>94 Rust tests</code> · <code>9/9 complex CAD</code> ·
   <code>18/18 browser suites</code>
 </p>
 
@@ -48,6 +48,7 @@ passes.
 | **4 · Complex CAD** | ✅ Complete | Bracket fillets, plate/boss tube, exact cam, bevel gear with bore, enclosure, ruled loft |
 | **Optimization** | ✅ Complete | Faster `--lib` Wasm builds, fast local profile, `wasm-opt`, SIMD128, gzip serving, cam and dense-box speedups |
 | **Units and STEP validation** | ✅ Complete | mm/cm/in input, dimension preview, millimetre STEP output, result labels, independent OCP import check |
+| **Complexity guard** | ✅ Complete | 60 MB input limit; closed genus ≥2 meshes at 500k+ triangles stop early with a clear message |
 
 ### Phase 4 results
 
@@ -92,6 +93,11 @@ the native reference conversion timed out.
   reconstruction and writes a millimetre STEP. CI re-imports the downloaded
   STEP files with OCP 7.9 and checks dimensions, volume and cylinder count;
   that checker is test-only and is not bundled with the browser app.
+- **Fast refusal for oversized topology.** The picker accepts up to 60 MB
+  (about 1.2 million binary triangles). A closed edge-manifold mesh at
+  500,000+ triangles with genus 2 or more stops before recognition with an
+  actionable message, instead of running for the full browser timeout. Single
+  primitives and the 1M-triangle dense box are unaffected.
 
 ## From the original Mesh Mix-S2C build
 
@@ -119,12 +125,12 @@ numbers are in the phase tables above.
 
 | Check | Result |
 |---|---|
-| Rust unit/integration tests | **92 passed** |
+| Rust unit/integration tests | **94 passed** |
 | Complex browser suite | **9/9 models pass** |
 | Full browser suite, documented static server | **18/18 pass** |
 | Independent STEP import (OCP 7.9, CI only) | **pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **9.74 MB** raw · **3.65 MB gzip** · SIMD128 · cache `?v=36` |
+| Engine Wasm | **9.74 MB** raw · **3.65 MB gzip** · SIMD128 · cache `?v=37` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |
