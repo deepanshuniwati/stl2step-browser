@@ -15,7 +15,7 @@ and desktop apps are not included.
 Requirements:
 
 - Rust stable 1.90 or newer;
-- the `wasm32-unknown-unknown` target;
+- the standard WebAssembly (`wasm32`) target;
 - `wasm-bindgen-cli` 0.2.130 (matching `rust/mesh-mix-engine/Cargo.lock`);
 - Node.js 22/npm for the pinned test tools and optional `wasm-opt`;
 - optional: `wasm-opt` from binaryen, which shrinks the release Wasm from
@@ -28,6 +28,9 @@ npm ci                                   # pinned binaryen and Playwright
 python web/build_rust.py                 # release; wasm-opt if installed
 python web/build_rust.py --profile fast  # fast local builds, no wasm-opt
 ```
+
+Rust's target triple is a fixed technical name; the command above is the
+required browser-WebAssembly target.
 
 `web/build_rust.py` builds only the library for `wasm32`; the native
 `mm-convert`, `judge` and research bins are not compiled, which cuts an
