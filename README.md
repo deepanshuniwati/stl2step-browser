@@ -12,7 +12,7 @@
 <p align="center">
   <code>Phase 0–4 ✅</code> · <code>Optimization ✅</code> ·
   <code>92 Rust tests</code> · <code>9/9 complex CAD</code> ·
-  <code>17/17 browser suites</code>
+  <code>18/18 browser suites</code>
 </p>
 
 > This repository ships the **browser** converter only. The native Python/OCP
@@ -81,7 +81,13 @@ the native reference conversion timed out.
 - **STEP round-trip checking.** Every written STEP is read back and checked
   before it is accepted.
 - **Faster builds and smaller downloads.** Library-only Wasm builds, a fast
-  local profile, `wasm-opt -O3`, gzip/brotli serving and a versioned cache.
+  local profile, `wasm-opt -O3`, SIMD128, gzip/brotli serving and a versioned
+  cache.
+- **STL units and independent STEP validation.** Choose millimetres,
+  centimetres or inches; the browser scales the mesh to millimetres before
+  reconstruction and writes a millimetre STEP. CI re-imports the downloaded
+  STEP files with OCP 7.9 and checks dimensions, volume and cylinder count;
+  that checker is test-only and is not bundled with the browser app.
 
 ## From the original Mesh Mix-S2C build
 
@@ -111,9 +117,10 @@ numbers are in the phase tables above.
 |---|---|
 | Rust unit/integration tests | **92 passed** |
 | Complex browser suite | **9/9 models pass** |
-| Full browser suite, documented static server | **17/17 pass** |
+| Full browser suite, documented static server | **18/18 pass** |
+| Independent STEP import (OCP 7.9, CI only) | **pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **9.74 MB** raw · **3.65 MB gzip** · SIMD128 · cache `?v=35` |
+| Engine Wasm | **9.74 MB** raw · **3.65 MB gzip** · SIMD128 · cache `?v=36` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |

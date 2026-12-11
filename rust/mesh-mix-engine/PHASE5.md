@@ -18,7 +18,7 @@ plumbing.
 - Shipped the first M4 gate: `shapes/blend.rs::first_gate` runs the verified
   blend candidate before general recognition for a measured bracket-like
   mesh. Bracket: **55.4 s → 14.4–14.8 s**, 44 faces, judge passing.
-- Current tests: **92 Rust tests**, **17/17 browser**, **9/9 complex CAD**.
+- Current tests: **92 Rust tests**, **18/18 browser**, **9/9 complex CAD**.
 - Still missing: the owner's full 382k-triangle scan and internal
   `ogeom-recon` stage counters.
 
@@ -43,7 +43,7 @@ The other complex cases are already within a useful range:
 | Ruled tapered boss | 1.3 s | 11 |
 | 1M-triangle dense box | 2.38 s | 6 |
 
-The current test run is 92 Rust tests and the 17-test browser suite. Every
+The current test run is 92 Rust tests and the 18-test browser suite. Every
 Phase 5 change must keep those passing and keep the judge and STEP read-back
 results at least as good as the baseline.
 
@@ -183,7 +183,8 @@ Goal: improve numeric paths and the first-load experience only where measured.
   `-C target-feature=+simd128` to every Wasm build and `wasm-opt --enable-simd`.
   Back-to-back in Chrome: cam −12.4%, bevel −14.1%, bracket −8.3%, wavy −10.6%;
   engine Wasm 10,088,944 → 9,736,720 B raw, gzip 3,763,466 → 3,647,815 B.
-  Same faces/methods; full suite 17/17. Relaxed-SIMD is not enabled yet: it
+  The STL-units change adds 1,483 raw / 476 gzip bytes. Same faces/methods;
+  full suite 18/18. Relaxed-SIMD is not enabled yet: it
   narrows browser support, so it needs a measured win plus a non-relaxed
   fallback bundle before shipping.
 - Measure whether splitting general recognition into a lazily loaded module

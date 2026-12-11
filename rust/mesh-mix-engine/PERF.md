@@ -28,18 +28,20 @@ codegen unit.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **9,736,720 B** (−22.5%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,647,815 B** (−7.8%) |
+| Engine Wasm | 12,565,851 B | **9,738,203 B** (−22.5%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,649,243 B** (−7.8%) |
 | GPU preview Wasm | 427,252 B | **232,700 B** |
 | GPU preview, gzip | — | **97,157 B** |
 
 The size rows were re-measured after the STL2STEP Browser rename, the first
-Phase 5 blend-first gate, and the SIMD128 build (2026-12-11); the timing rows
-above are from the 2026-12-08 baseline. SIMD128 also made the optimized Wasm
-smaller (9,736,720 B vs 10,088,944 B non-SIMD) and the four slow browser cases
-8–14% faster back-to-back: cam 9.46→8.28 s, bevel 25.87→22.22 s, bracket
-15.38→14.11 s, wavy 123.15→110.13 s, with identical faces and methods. Relaxed
-SIMD is not enabled; it narrows browser support and is measured separately.
+Phase 5 blend-first gate, the SIMD128 build and the STL-units/STEP-validation
+change (2026-12-11); the timing rows above are from the 2026-12-08 baseline.
+SIMD128 also made the optimized Wasm smaller (9,736,720 B vs 10,088,944 B
+non-SIMD) and the four slow browser cases 8–14% faster back-to-back: cam
+9.46→8.28 s, bevel 25.87→22.22 s, bracket 15.38→14.11 s, wavy 123.15→110.13 s,
+with identical faces and methods. The unit-scaling code adds 1,483 raw bytes
+(476 gzip) but does not change the rounded size. Relaxed SIMD is not enabled;
+it narrows browser support and is measured separately.
 Thin LTO (one codegen unit) is kept; a fat-LTO build was started as a
 comparison but not finished, because the expected gain is within run-to-run
 variance and it lengthens every CI build.
