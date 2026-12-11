@@ -113,7 +113,7 @@ numbers are in the phase tables above.
 | Complex browser suite | **9/9 models pass** |
 | Full browser suite, documented static server | **17/17 pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **10.10 MB** raw · **3.76 MB gzip** · cache `?v=34` |
+| Engine Wasm | **9.74 MB** raw · **3.65 MB gzip** · SIMD128 · cache `?v=35` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |
@@ -133,7 +133,8 @@ acceptance criteria are in [`PHASE5.md`](rust/mesh-mix-engine/PHASE5.md).
    fast path.
 3. **Scan conversion speed.** A full 382k-triangle scan still exceeds the
    30-minute limit; recognition, not the judge, is the bottleneck.
-4. **SIMD and lazy loading.** Test `+simd128` on the numeric paths, and split
+4. **SIMD and lazy loading.** SIMD128 is shipped: 8–14% faster on the slow
+   cases and a smaller Wasm. Next: measure relaxed-SIMD separately, and split
    general recognition into a lazily loaded module if initial download
    matters more than total size.
 5. **Design intent.** Threads, screws, gears and other features the original

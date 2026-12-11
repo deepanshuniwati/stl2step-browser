@@ -116,7 +116,7 @@ and runs the core browser tests. It deploys the app to GitHub Pages from
 The current measurements are in
 [`PERF.md`](../rust/mesh-mix-engine/PERF.md):
 
-- engine Wasm **10.10 MB** raw / **3.76 MB gzip**; GPU preview **0.23 MB**;
+- engine Wasm **9.74 MB** raw / **3.65 MB gzip** (SIMD128); GPU preview **0.23 MB**;
 - incremental library build **14 s** (was 110 s with native bins);
 - fast-profile rebuild **4.9 s**;
 - cam **4.9 s** native / **8.8 s** browser, 4 faces;

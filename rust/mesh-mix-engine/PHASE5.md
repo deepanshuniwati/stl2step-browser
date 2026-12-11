@@ -179,9 +179,13 @@ meshes. The gate must not make other models pay for a failed blend attempt.
 
 Goal: improve numeric paths and the first-load experience only where measured.
 
-- Test `+simd128` on the numeric kernels in Chrome and Firefox; compare
-  conversion time, Wasm size and browser support. Keep a non-SIMD fallback if
-  support is not universal.
+- SIMD128 shipped (2026-12-11): `web/build_rust.py` adds
+  `-C target-feature=+simd128` to every Wasm build and `wasm-opt --enable-simd`.
+  Back-to-back in Chrome: cam −12.4%, bevel −14.1%, bracket −8.3%, wavy −10.6%;
+  engine Wasm 10,088,944 → 9,736,720 B raw, gzip 3,763,466 → 3,647,815 B.
+  Same faces/methods; full suite 17/17. Relaxed-SIMD is not enabled yet: it
+  narrows browser support, so it needs a measured win plus a non-relaxed
+  fallback bundle before shipping.
 - Measure whether splitting general recognition into a lazily loaded module
   improves first load or initial conversion. Do not split if the extra request
   makes normal conversions slower.

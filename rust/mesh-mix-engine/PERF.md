@@ -28,14 +28,21 @@ codegen unit.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **10,088,944 B** (−19.7%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,763,466 B** (−4.9%) |
-| GPU preview Wasm | 427,252 B | **233,245 B** |
-| GPU preview, gzip | — | **97,255 B** |
+| Engine Wasm | 12,565,851 B | **9,736,720 B** (−22.5%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,647,815 B** (−7.8%) |
+| GPU preview Wasm | 427,252 B | **232,700 B** |
+| GPU preview, gzip | — | **97,157 B** |
 
-The size rows were re-measured after the STL2STEP Browser rename and the first
-Phase 5 blend-first gate on 2026-12-10; the timing rows above are from the
-2026-12-08 baseline.
+The size rows were re-measured after the STL2STEP Browser rename, the first
+Phase 5 blend-first gate, and the SIMD128 build (2026-12-11); the timing rows
+above are from the 2026-12-08 baseline. SIMD128 also made the optimized Wasm
+smaller (9,736,720 B vs 10,088,944 B non-SIMD) and the four slow browser cases
+8–14% faster back-to-back: cam 9.46→8.28 s, bevel 25.87→22.22 s, bracket
+15.38→14.11 s, wavy 123.15→110.13 s, with identical faces and methods. Relaxed
+SIMD is not enabled; it narrows browser support and is measured separately.
+Thin LTO (one codegen unit) is kept; a fat-LTO build was started as a
+comparison but not finished, because the expected gain is within run-to-run
+variance and it lengthens every CI build.
 
 The before file had 10.62 MB of code, 1.63 MB of function names and 0.30 MB
 of data. `wasm-opt -O3` removes the names and tightens the code; `-Oz` is
@@ -129,8 +136,8 @@ optimization, not an engine switch.
    this is the largest remaining kernel cost.
 3. Profile the bevel loft/bore build and try fewer than nine profile
    segments if the volume rule and judges still pass.
-4. Try `+simd128` for the numeric paths; the target already enables
-   bulk-memory, multivalue, nontrapping-fptoint, reference-types and sign-ext.
+4. SIMD128 is shipped (see the size table above). Next: measure relaxed-SIMD
+   separately, and only adopt it with a non-relaxed fallback bundle.
 5. Consider a lazily loaded general-recognition module if initial download
    matters more than total size; the fast paths and the general path can be
    split.

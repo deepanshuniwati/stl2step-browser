@@ -8,6 +8,9 @@ and the research probes) cannot run on wasm and only add link time. A release
 build is post-processed with wasm-opt when it is available (binaryen); the
 name section is stripped even without it. The wasm is precompressed for the
 local server, which serves the .br/.gz copy when the browser accepts it.
+
+Every Wasm build is compiled with the fixed SIMD128 target feature
+(`WASM_TARGET_FEATURES` below), merged into any caller-provided RUSTFLAGS.
 """
 
 import argparse
@@ -26,9 +29,28 @@ EXPECTED_BINDGEN = "0.2.130"
 PROFILES = ("release", "fast")
 
 
-def run(command):
+def run(command, env=None):
     print("+ " + " ".join(str(part) for part in command), flush=True)
-    subprocess.run(command, cwd=ROOT, check=True)
+    subprocess.run(command, cwd=ROOT, check=True, env=env)
+
+
+# Fixed SIMD128 target feature for every Wasm build. Rust's wasm32 default
+# enables bulk-memory/multivalue/etc. but not SIMD; ogeom's numeric kernels
+# (fitting, distances, matrix/spline math) autovectorize with it. SIMD is
+# supported by all current Chrome/Firefox/Safari per caniuse. Relaxed-SIMD
+# is deliberately not enabled yet: it narrows browser support for a smaller
+# gain, and Phase 5 measures it separately.
+WASM_TARGET_FEATURES = "+simd128"
+
+
+def cargo_env():
+    import os
+
+    env = dict(os.environ)
+    extra = f"-C target-feature={WASM_TARGET_FEATURES}"
+    existing = env.get("RUSTFLAGS", "").strip()
+    env["RUSTFLAGS"] = f"{existing} {extra}".strip()
+    return env
 
 
 def target_wasm(crate, profile):
@@ -105,7 +127,7 @@ def optimize(path, enabled):
         return
     temporary = path.with_name(path.name + ".opt")
     try:
-        run(command + ["-O3", str(path), "-o", str(temporary)])
+        run(command + ["-O3", "--enable-simd", str(path), "-o", str(temporary)])
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"  wasm-opt failed ({error}); stripping names only", flush=True)
         temporary.unlink(missing_ok=True)
@@ -138,7 +160,7 @@ def build(crate, out, name, profile, optimize_wasm, compress_wasm):
     wasm = target_wasm(crate, profile)
     run(["cargo", "build", "--lib", "--profile", profile,
          "--target", "wasm32-unknown-unknown",
-         "--manifest-path", str(crate / "Cargo.toml")])
+         "--manifest-path", str(crate / "Cargo.toml")], env=cargo_env())
     out.mkdir(parents=True, exist_ok=True)
     run(["wasm-bindgen", "--target", "web", "--out-dir", str(out),
          "--out-name", name, str(wasm)])
