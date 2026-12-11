@@ -114,7 +114,7 @@ Acceptance:
 - the 382k scan completes inside 30 minutes;
 - judge `within2 >= 0.99` (or the existing scan-kind threshold) and `ok`;
 - face count and volume are stable against the reference result;
-- the full 17-test browser suite passes;
+- the full 18-test browser suite passes;
 - no increase in peak browser memory that would break the 50 MB input limit.
 
 Risks: scan meshes are noisy, so aggressive merging can lose real features.
@@ -243,7 +243,7 @@ checks decide.
 For every milestone:
 
 - run `cargo fmt --check` and the release Rust tests;
-- run `python web/tests/prepare_fixtures.py` and the full 17-test browser
+- run `python web/tests/prepare_fixtures.py` and the full 18-test browser
   suite, not just the changed case;
 - record face count, volume, validity, judge (`ok`, `within2`, certainty) and
   time;

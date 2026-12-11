@@ -3,7 +3,9 @@
 The converter is a **Rust engine compiled to WebAssembly**. It uses
 [`ogeom`](https://github.com/gilbertorconde/ogeom-rs), a pure-Rust B-rep
 kernel, for mesh-to-solid recognition, exact analytic surfaces and STEP I/O.
-No Pyodide, no Python, no OCP.wasm and no native child process are involved.
+No Pyodide, no Python, no OCP.wasm and no native child process are involved
+in the app. CI uses Open CASCADE (OCP) only as an independent STEP checker;
+that checker is test-only and is not part of the browser bundle.
 
 This repository ships the browser build only. The native Python/OCP engine
 and desktop apps are not included.
@@ -17,7 +19,7 @@ Requirements:
 - `wasm-bindgen-cli` 0.2.130 (matching `rust/mesh-mix-engine/Cargo.lock`);
 - Node.js 22/npm for the pinned test tools and optional `wasm-opt`;
 - optional: `wasm-opt` from binaryen, which shrinks the release Wasm from
-  about 10.9 MB (names stripped) to about 10.1 MB.
+  about 10.9 MB (names stripped) to about 9.74 MB.
 
 ```powershell
 rustup target add wasm32-unknown-unknown
@@ -55,7 +57,7 @@ only serves application and Wasm files with GET requests. `web/serve.py`
 serves `mesh_mix_engine_bg.wasm.gz` with `Content-Encoding: gzip` when the
 browser accepts it and revalidates the Wasm on each load. A production static
 host should enable gzip or brotli for `.wasm`; the uncompressed file is about
-10.1 MB, the gzip copy about 3.8 MB.
+9.74 MB, the gzip copy about 3.65 MB.
 
 STL coordinates have no built-in unit. Choose millimeters, centimeters or inches
 and check the input dimensions before converting. STEP files and result

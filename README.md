@@ -16,7 +16,8 @@
 </p>
 
 > This repository ships the **browser** converter only. The native Python/OCP
-> engine is not bundled or required.
+> engine is not bundled or required by the app. CI uses OCP only as an
+> independent STEP test checker.
 
 ## What this build is
 
@@ -24,15 +25,17 @@ This repository contains **STL2STEP Browser**, the browser build derived from
 the original Mesh Mix-S2C project. It turns STL meshes into editable STEP
 solids using [`ogeom`](https://github.com/gilbertorconde/ogeom-rs), a pure-Rust
 B-rep kernel, compiled to WebAssembly and run in the page. No Pyodide, no
-OCP.wasm and no native child process are involved.
+OCP.wasm and no native child process are involved in the app. The OCP checker
+used by CI is test-only and is not part of the browser bundle.
 
 The browser engine is the only converter in this repository. Where the phase
 tables quote native reference times, those are historical verification
 measurements from the original Mesh Mix-S2C build; the native engine is not
 bundled or required.
 
-The work is organized as Phase 0–4 plus a performance/size optimization pass.
-Every phase gate and every complex-CAD row passes.
+The work is organized as Phase 0–4, a performance/size optimization pass, and
+a units/STEP-validation pass. Every phase gate and every complex-CAD row
+passes.
 
 ## Build status
 
@@ -43,7 +46,8 @@ Every phase gate and every complex-CAD row passes.
 | **2 · Coarse proxy** | ✅ Complete — measured NO-GO | Investigated and documented; deliberately not integrated |
 | **3 · Judge and fallback** | ✅ Complete | Two-way fidelity judge, certainty/recheck, faceted fallback, STEP read-back |
 | **4 · Complex CAD** | ✅ Complete | Bracket fillets, plate/boss tube, exact cam, bevel gear with bore, enclosure, ruled loft |
-| **Optimization** | ✅ Complete | Faster `--lib` Wasm builds, fast local profile, `wasm-opt`, gzip serving, cam and dense-box speedups |
+| **Optimization** | ✅ Complete | Faster `--lib` Wasm builds, fast local profile, `wasm-opt`, SIMD128, gzip serving, cam and dense-box speedups |
+| **Units and STEP validation** | ✅ Complete | mm/cm/in input, dimension preview, millimetre STEP output, result labels, independent OCP import check |
 
 ### Phase 4 results
 
@@ -125,6 +129,10 @@ numbers are in the phase tables above.
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |
 
+The GitHub workflow runs the core browser tests and the OCP check; the full
+18-suite is the local acceptance suite. The OCP package is a pinned CI-only
+test dependency, not part of the browser bundle.
+
 ## What's next — Phase 5
 
 **General recognition and kernel performance.** The detailed plan, targets and
@@ -165,6 +173,7 @@ npm ci                                   # pinned wasm-opt and test tools
 
 python web/build_rust.py                 # release + wasm-opt + gzip
 python web/build_rust.py --profile fast  # fast local iteration
+python web/tests/prepare_fixtures.py     # tracked fixtures + 1M block
 python web/serve.py                      # compressed static server
 ```
 
@@ -177,11 +186,21 @@ The browser engine's technical notes, tests and build details are in
 `web/tests/fixtures/`; `python web/tests/prepare_fixtures.py` places them
 where the tests expect them and generates the 1M block.
 
+The independent STEP check is test-only. After running the browser flow and
+complex-CAD tests, install the pinned OCP package and validate the downloaded
+STEP files:
+
+```powershell
+python -m pip install cadquery-ocp-novtk==7.9.3.1.1
+python web/tests/verify_step_import.py
+```
+
 ## Project map
 
 - `rust/mesh-mix-engine/` — the Rust/WASM engine, fast paths and judge.
 - `web/` — browser UI, worker, GPU preview and browser acceptance tests.
 - `web/tests/fixtures/` — tracked browser test meshes.
+- `web/tests/verify_step_import.py` — test-only independent STEP checker.
 - `docs/images/` — comparison renders used above.
 
 Deeper notes: [`PROFILE.md`](rust/mesh-mix-engine/PROFILE.md),
@@ -204,7 +223,8 @@ Report vulnerabilities privately through the GitHub security advisory link in
 [`SECURITY.md`](SECURITY.md). The app is static and client-side; files are not
 uploaded. The repository runs `cargo audit` and `npm audit` in CI. CodeQL is
 configured for the JavaScript UI and activates when code scanning is available
-(a public repository or GitHub Advanced Security).
+(a public repository or GitHub Advanced Security). The OCP STEP checker is a
+pinned CI-only test dependency and is not shipped in the browser bundle.
 
 ## License and credits
 

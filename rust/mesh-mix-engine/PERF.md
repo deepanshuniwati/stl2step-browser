@@ -54,7 +54,7 @@ fallback (no binaryen) leaves the engine at about 10.9 MB.
 Gzip dominates the transfer result: stripping names saves a lot of raw bytes
 but compresses away to about 0.19 MB over the wire. If a host serves the Wasm
 raw, `wasm-opt` saves the full 2.47 MB; if it serves gzip/brotli, the larger
-win is enabling compression at all (12.6 MB → 3.8 MB).
+win is enabling compression at all (12.6 MB → 3.65 MB).
 
 `web/build_rust.py` writes `.wasm.gz` and, when Python's `brotli` module is
 present, `.wasm.br`. `web/serve.py` chooses `.br`/`.gz` from
