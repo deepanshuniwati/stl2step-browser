@@ -112,7 +112,7 @@ export async function setupGpuPreview() {
     resize();
     scheduleRender();
     return {
-      async load(bytes, name) {
+      async load(bytes, name, scale = 1) {
         if (!preview) return null;
         try {
           setStatus(`GPU: loading ${name || "mesh"}…`);
@@ -122,8 +122,8 @@ export async function setupGpuPreview() {
           if (stats) stats.textContent =
             `GPU preflight: ${analysis.triangles.toLocaleString()} triangles · ` +
             `${analysis.degenerate.toLocaleString()} degenerate · ` +
-            `${Math.abs(analysis.volume).toFixed(3)} mm³ mesh volume · ` +
-            `${analysis.area.toFixed(1)} mm² surface` +
+            `${(Math.abs(analysis.volume) * scale ** 3).toFixed(3)} mm³ mesh volume · ` +
+            `${(analysis.area * scale ** 2).toFixed(1)} mm² surface` +
             `${analysis.hint ? ` · ${analysis.hint.kind} hint` : ""}.`;
           setStatus(`GPU: WebGPU · ${analysis.adapter || preview.adapter || "browser GPU"}`);
           return analysis;

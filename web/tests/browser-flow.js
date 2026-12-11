@@ -1,5 +1,5 @@
 async (page) => {
-  const origin = "http://127.0.0.1:8765";
+  const origin = new URL(page.url()).origin;
   const unexpected = [];
   const results = [];
   await page.context().route("**/*", (route) => {
@@ -15,18 +15,20 @@ async (page) => {
   const status = page.getByRole("status");
   const download = page.getByRole("link", {name: "Download STEP"});
   const picker = page.getByLabel("Choose an STL file");
+  const units = page.getByLabel("STL units");
+  const dimensions = page.locator("#input-dimensions");
   const convert = page.getByRole("button", {name: "Convert to STEP"});
   const waitFor = (pattern) => status.filter({hasText: pattern}).waitFor({timeout: 90_000});
 
-  async function saveStep(name) {
+  async function saveStep(name, savedAs = name) {
     const [saved] = await Promise.all([page.waitForEvent("download"), download.click()]);
     if (saved.suggestedFilename() !== name) throw new Error("Unexpected filename: " + saved.suggestedFilename());
-    await saved.saveAs("output/playwright/" + name);
+    await saved.saveAs("output/playwright/" + savedAs);
   }
 
   await page.goto(origin + "/web/");
   await page.getByRole("button", {name: "Try sample block"}).click();
-  await waitFor(/six planar faces\. 40 × 30 × 20 mm overall/);
+  await waitFor(/Reconstructed CAD solid · six planar faces\. 40 × 30 × 20 mm overall/);
   await saveStep("block.step");
   results.push("Sample → " + await status.innerText());
 
@@ -47,6 +49,15 @@ async (page) => {
   await waitFor(/six planar faces\. 20 × 15 × 40 mm overall/);
   await saveStep("translated.step");
   results.push("Binary picker → " + await status.innerText());
+
+  await units.selectOption("25.4");
+  await dimensions.filter({hasText: /508 × 381 × 1[,.]?016 mm/}).waitFor();
+  if (await download.isVisible()) throw new Error("Stale STEP after changing units");
+  await convert.click();
+  await waitFor(/508 × 381 × 1[,.]?016 mm overall/);
+  await saveStep("translated.step", "translated-inches.step");
+  results.push("Inch input → " + await status.innerText());
+  await units.selectOption("1");
 
   async function rejects(name, buffer, pattern) {
     const before = await status.innerText();
@@ -72,6 +83,14 @@ async (page) => {
   await convert.click();
   await waitFor(/six planar faces\. 40 × 30 × 20 mm overall/);
   results.push("ASCII picker after errors → " + await status.innerText());
+
+  await units.selectOption("10");
+  await dimensions.filter({hasText: /400 × 300 × 200 mm/}).waitFor();
+  await convert.click();
+  await waitFor(/400 × 300 × 200 mm overall/);
+  results.push("Centimeter input → " + await status.innerText());
+  await page.getByRole("button", {name: "Try sample block"}).click();
+  await waitFor(/six planar faces\. 40 × 30 × 20 mm overall/);
   if (unexpected.length) throw new Error("Unexpected browser requests: " + unexpected.join(", "));
   results.push("Only loopback GET requests observed.");
   return results;

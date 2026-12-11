@@ -1,6 +1,8 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=35";
+import {setupGpuPreview} from "./gpu-preview.js?v=36";
 
 const picker = document.querySelector("#stl");
+const units = document.querySelector("#input-units");
+const inputDimensions = document.querySelector("#input-dimensions");
 const convertButton = document.querySelector("#convert");
 const sampleButton = document.querySelector("#sample");
 const cancelButton = document.querySelector("#cancel");
@@ -14,6 +16,8 @@ let runToken = 0;
 let outputURL;
 let outputName;
 let gpuPreviewPromise;
+let inspection;
+let inputSpans;
 
 function ensureGpuPreview() {
   gpuPreviewPromise ??= setupGpuPreview();
@@ -22,9 +26,14 @@ function ensureGpuPreview() {
 
 function setBusy(busy) {
   picker.disabled = busy;
+  units.disabled = busy;
   sampleButton.disabled = busy;
-  convertButton.disabled = busy || !picker.files.length;
+  updateConvertButton();
   cancelButton.hidden = !busy;
+}
+
+function updateConvertButton() {
+  convertButton.disabled = picker.disabled || Boolean(inspection) || !picker.files.length;
 }
 
 function clearDownload() {
@@ -95,30 +104,38 @@ function repairSummary(report) {
 function judgeSummary(report) {
   const judge = report.judge;
   if (!judge) return "";
-  const fallback = report.fallback === "faceted" ? " Exact facets were used." : "";
   if (judge.ok) {
     const within = (100 * (judge.within2 ?? 0)).toFixed(1);
     const limit = (2 * (judge.tolerance ?? 0)).toPrecision(2);
     const again = judge.rechecked ? " A second, finer check confirmed it." : "";
-    return ` File checked: ${within}% of the surface is within ${limit} mm of the mesh.${again}${fallback}`;
+    return ` File checked: ${within}% of sampled points are within ${limit} mm of the mesh.${again}`;
   }
-  return ` Warning: ${judge.summary || "the result does not follow the mesh closely enough."}${fallback}`;
+  return ` Warning: ${judge.summary || "the result does not follow the mesh closely enough."}`;
 }
 
 function showRustResult(data) {
   const report = JSON.parse(data.report);
-  const good = report.closed === true && report.step_solids === 1;
-  const checked = report.judge?.ok !== false;
-  const summary = good
-    ? `Verified one solid with ${faceSummary(report)}`
-    : `The Rust engine exported a STEP with warnings: ${faceSummary(report)}`;
+  const faceted = report.method === "faceted" || report.fallback === "faceted";
+  const warning = report.closed !== true || report.step_solids !== 1 || report.judge?.ok !== true;
+  const label = warning
+    ? "STEP exported with warnings"
+    : faceted ? "Faceted STEP" : "Reconstructed CAD solid";
+  const detail = [
+    report.closed !== true ? "The reconstructed shell may be open." : "",
+    report.step_solids !== 1 ? "The STEP does not contain exactly one solid." : "",
+    !report.judge ? "The mesh fidelity check is unavailable." : "",
+    faceted ? "The STEP uses planar facets." : "",
+  ].filter(Boolean).join(" ");
   const hintNote = report.fast_path
     ? (report.fast_path === "sphere"
       ? " · exact sphere from GPU hint"
       : ` · exact ${report.fast_path} fast path`)
     : "";
-  setStatus(`${summary}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³${hintNote}.` +
-    repairSummary(report) + judgeSummary(report), !good || !checked);
+  const resultLabel = document.createElement("strong");
+  resultLabel.textContent = label;
+  setStatus(` · ${faceSummary(report)}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³${hintNote}.` +
+    (detail ? ` ${detail}` : "") + repairSummary(report) + judgeSummary(report), warning);
+  status.prepend(resultLabel);
   offerDownload([data.step]);
   window.meshMixLastResult = {mode: "rust", report, step: data.step};
 }
@@ -144,16 +161,18 @@ function rustTimeout(bytes) {
   return Math.min(1_200_000, 120_000 + extra);
 }
 
-async function convertRust(bytes, token, hint = null) {
+async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=35");
-  rustEngine ??= takeIdleEngine();
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=36");
+  if (token !== runToken) throw new Error("Cancelled.");
+  const engine = takeIdleEngine();
+  rustEngine = engine;
   try {
     const timeout = rustTimeout(bytes);
     if (estimatedTriangles(bytes) > 50_000) {
       setStatus(`Converting a large STL (up to ${Math.round(timeout / 60_000)} min)…`);
     }
-    const data = await rustEngine.convert(
+    const data = await engine.convert(
       new Uint8Array(bytes),
       timeout,
       (stage) => {
@@ -161,15 +180,15 @@ async function convertRust(bytes, token, hint = null) {
         setStatus(`${stage.charAt(0).toUpperCase()}${stage.slice(1)}…`);
       },
       hint,
+      scale,
     );
-    const engine = rustEngine;
-    rustEngine = undefined;
     keepIdleEngine(engine);
     return data;
   } catch (error) {
-    rustEngine?.terminate();
-    rustEngine = undefined;
+    engine.terminate();
     throw error;
+  } finally {
+    if (rustEngine === engine) rustEngine = undefined;
   }
 }
 
@@ -184,17 +203,69 @@ function cancelCurrent() {
   setBusy(false);
 }
 
-async function run(getFile) {
+function validateFile(file) {
+  if (!/\.stl$/i.test(file.name)) throw new Error("Choose an STL file (.stl).");
+  if (file.size > maxBinaryStlBytes) {
+    throw new Error("Choose an STL with at most 1 million triangles (50 MB as binary STL).");
+  }
+}
+
+function showInputDimensions() {
+  if (inputSpans) {
+    const spans = inputSpans.map((span) => span * Number(units.value));
+    inputDimensions.textContent = `Input dimensions: ${dimensions(spans)} mm (X × Y × Z)`;
+  } else if (inspection) {
+    inputDimensions.textContent = "Reading STL dimensions…";
+  } else {
+    inputDimensions.textContent = picker.files.length
+      ? "Input dimensions unavailable for this STL."
+      : "Select an STL to see its dimensions in millimeters.";
+  }
+}
+
+function stopInspection() {
+  inspection?.engine?.cancel();
+  inspection = undefined;
+}
+
+async function inspectFile(file) {
+  const request = {};
+  inspection = request;
+  showInputDimensions();
+  updateConvertButton();
+  try {
+    validateFile(file);
+    const bytes = await file.arrayBuffer();
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=36");
+    if (inspection !== request) return;
+    const engine = takeIdleEngine();
+    request.engine = engine;
+    const {spans} = await engine.inspect(new Uint8Array(bytes));
+    if (inspection !== request) {
+      engine.terminate();
+      return;
+    }
+    inputSpans = Array.from(spans);
+    keepIdleEngine(engine);
+  } catch (error) {
+    request.engine?.terminate();
+  } finally {
+    if (inspection === request) {
+      inspection = undefined;
+      showInputDimensions();
+      updateConvertButton();
+    }
+  }
+}
+
+async function run(getFile, scale = Number(units.value)) {
   const token = ++runToken;
   clearDownload();
   setBusy(true);
   setStatus("Reading STL…");
   try {
     const file = await getFile();
-    if (!/\.stl$/i.test(file.name)) throw new Error("Choose an STL file (.stl).");
-    if (file.size > maxBinaryStlBytes) {
-      throw new Error("Choose an STL with at most 1 million triangles (50 MB as binary STL).");
-    }
+    validateFile(file);
     outputName = file.name.replace(/\.stl$/i, "") + ".step";
     const bytes = await file.arrayBuffer();
     if (token !== runToken) return;
@@ -202,7 +273,7 @@ async function run(getFile) {
     let hint = null;
     if (preview && token === runToken) {
       try {
-        const analysis = await preview.load(bytes, file.name);
+        const analysis = await preview.load(bytes, file.name, scale);
         hint = analysis?.hint ? JSON.stringify(analysis.hint) : null;
       } catch (error) {
         console.warn("GPU preview failed; conversion continues.", error);
@@ -210,7 +281,7 @@ async function run(getFile) {
     }
     if (token !== runToken) return;
     setStatus("Converting with the Rust/WASM engine…");
-    const data = await convertRust(bytes, token, hint);
+    const data = await convertRust(bytes, token, hint, scale);
     if (token !== runToken) return;
     showRustResult(data);
   } catch (error) {
@@ -222,20 +293,43 @@ async function run(getFile) {
 }
 
 picker.addEventListener("change", () => {
+  stopInspection();
   clearDownload();
-  setBusy(false);
-  setStatus(picker.files.length ? `Selected ${picker.files[0].name}.` : "Choose an STL or try the sample block.");
+  inputSpans = undefined;
+  const file = picker.files[0];
+  setStatus(file ? `Selected ${file.name}.` : "Choose an STL or try the sample block.");
+  if (file) {
+    inspectFile(file);
+  } else {
+    showInputDimensions();
+    updateConvertButton();
+  }
+});
+
+units.addEventListener("change", () => {
+  showInputDimensions();
+  document.querySelector("#gpu-stats").textContent = "";
+  if (outputURL) {
+    clearDownload();
+    setStatus(picker.files.length
+      ? "Units changed. Convert again to download a STEP at the new scale."
+      : "Choose an STL or try the sample block.");
+  }
 });
 
 convertButton.addEventListener("click", () => run(() => picker.files[0]));
 cancelButton.addEventListener("click", cancelCurrent);
 sampleButton.addEventListener("click", () => {
+  stopInspection();
   picker.value = "";
+  units.value = "1";
+  inputSpans = [40, 30, 20];
+  showInputDimensions();
   run(async () => {
     const response = await fetch("./samples/block.stl");
     if (!response.ok) throw new Error("The sample STL could not be loaded.");
     return new File([await response.blob()], "block.stl");
-  });
+  }, 1);
 });
 
 window.meshMixRustConfig = window.meshMixRustConfig || {};

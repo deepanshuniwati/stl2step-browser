@@ -33,6 +33,10 @@ button, #download {
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 3px solid #216fba; outline-offset: 3px; }
 .feedback { border-top: 1px solid #cadbd3; margin-top: 1.5rem; overflow-wrap: anywhere; }
+.unit-controls { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .75rem; }
+.unit-controls label { margin: 0; }
+.unit-controls select { font: inherit; color: inherit; padding: .3rem .45rem; }
+.input-dimensions { margin: .35rem 0 .8rem; }
 #status { margin-bottom: 0; }
 #status.error { color: #8b211b; }
 #download:not([hidden]) { display: inline-block; margin-top: 1rem; }

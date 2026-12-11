@@ -57,6 +57,11 @@ browser accepts it and revalidates the Wasm on each load. A production static
 host should enable gzip or brotli for `.wasm`; the uncompressed file is about
 10.1 MB, the gzip copy about 3.8 MB.
 
+STL coordinates have no built-in unit. Choose millimeters, centimeters or inches
+and check the input dimensions before converting. STEP files and result
+measurements use millimeters. The result labels identify reconstructed solids,
+faceted output and warnings from the solid or fidelity checks.
+
 ## Test fixtures
 
 The complex CAD fixtures are tracked in `web/tests/fixtures/` so the browser
@@ -84,7 +89,8 @@ npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-cad-comp
 
 | Test | What it checks |
 |---|---|
-| `browser-flow.js` | Sample block, translated block, invalid inputs, ASCII picker |
+| `browser-flow.js` | Sample and translated blocks, unit previews and scale, invalid inputs, ASCII picker |
+| `browser-result-labels.js` | Faceted and warning states with controlled worker reports |
 | `browser-curved.js` | Bushing and rotated/translated variant, planar sample |
 | `browser-any.js` | Cone and torus must be analytic |
 | `browser-dense.js` | 1,000,000-triangle block |
@@ -101,6 +107,16 @@ npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-cad-comp
 | `browser-rust-all.js` | Engine-only worker run over seven fixtures |
 | `browser-rust-recovery.js` | Timeout/cancel recovery and a dense block |
 | `browser-bracket.js` | The 44-face bracket blend-first regression case |
+
+CI also imports three browser-downloaded STEP files with Open CASCADE and
+checks solid validity, physical dimensions, volume and the hole plate's
+cylindrical surfaces. To repeat that check after running the browser flow and
+complex CAD suites, install the test-only package and run:
+
+```powershell
+python -m pip install cadquery-ocp-novtk==7.9.3.1.1
+python web/tests/verify_step_import.py
+```
 
 The full suite takes a few minutes; the 50k wavy wall is the longest case. The
 bracket is now about 15 s after the blend-first gate. `browser-bench.js` is the

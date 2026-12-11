@@ -87,9 +87,14 @@ jobs:
       - name: Browser acceptance
         run: |
           npx --no-install playwright-cli -s=ci open http://127.0.0.1:8765/web/ --browser=chrome
-          for test in browser-flow browser-primitives browser-sweeps browser-cad-complex browser-judge browser-dense; do
+          for test in browser-flow browser-result-labels browser-primitives browser-sweeps browser-cad-complex browser-judge browser-dense browser-repair browser-rust-recovery; do
             npx --no-install playwright-cli -s=ci run-code --filename "web/tests/$test.js"
           done
+
+      - name: Independently validate browser STEP exports
+        run: |
+          python -m pip install cadquery-ocp-novtk==7.9.3.1.1
+          python web/tests/verify_step_import.py
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

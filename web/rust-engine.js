@@ -33,12 +33,20 @@ export class RustEngine {
 
   ensure() {
     if (!this.worker) {
-      this.worker = new Worker(new URL("./rust-worker.js?v=35", import.meta.url), {type: "module"});
+      this.worker = new Worker(new URL("./rust-worker.js?v=36", import.meta.url), {type: "module"});
     }
     return this.worker;
   }
 
-  convert(bytes, timeoutMs = this.timeoutMs, onProgress = null, hint = null) {
+  inspect(bytes) {
+    return this.request(bytes, this.timeoutMs, null, {inspect: true});
+  }
+
+  convert(bytes, timeoutMs = this.timeoutMs, onProgress = null, hint = null, scale = 1) {
+    return this.request(bytes, timeoutMs, onProgress, {hint, scale});
+  }
+
+  request(bytes, timeoutMs, onProgress, options) {
     const worker = this.ensure();
     const attempt = ++this.attempt;
     this.lastStage = "";
@@ -92,7 +100,7 @@ export class RustEngine {
         this.terminate();
         finish(reject, new RustEngineError(event.message || "The Rust engine stopped."));
       };
-      worker.postMessage({bytes, attemptId: attempt, hint}, [bytes.buffer]);
+      worker.postMessage({bytes, attemptId: attempt, ...options}, [bytes.buffer]);
     });
   }
 

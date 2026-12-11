@@ -129,7 +129,7 @@ fn sphere_from_hint(
     ))
 }
 
-fn diagonal(mesh: &Triangulation) -> f64 {
+fn mesh_spans(mesh: &Triangulation) -> [f64; 3] {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for point in &mesh.positions {
@@ -138,7 +138,15 @@ fn diagonal(mesh: &Triangulation) -> f64 {
             hi[axis] = hi[axis].max(value);
         }
     }
-    ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt()
+    std::array::from_fn(|axis| hi[axis] - lo[axis])
+}
+
+fn diagonal(mesh: &Triangulation) -> f64 {
+    mesh_spans(mesh)
+        .iter()
+        .map(|span| span.powi(2))
+        .sum::<f64>()
+        .sqrt()
 }
 
 /// Convert a binary or ASCII STL to STEP.
@@ -164,27 +172,48 @@ pub fn convert_stl_bytes_with_progress_hint(
     hint_json: &str,
     progress: &mut dyn FnMut(&str),
 ) -> Result<(Vec<u8>, String), String> {
+    convert_scaled_stl(bytes, hint_json, 1.0, progress)
+}
+
+fn convert_scaled_stl(
+    bytes: &[u8],
+    hint_json: &str,
+    mm_per_unit: f64,
+    progress: &mut dyn FnMut(&str),
+) -> Result<(Vec<u8>, String), String> {
     let total_start = Instant::now();
     let mut timings = Timings::default();
     let tol = Tolerances::millimetres();
     progress("reading STL");
     let stage = Instant::now();
-    let stl_mesh = stl::read_with_quantum(bytes, tol).map_err(|error| error.to_string())?;
+    // The reader welds in source units. Reconstruction and STEP output use mm.
+    let input_tol = Tolerances::with_scale(mm_per_unit).map_err(|error| error.to_string())?;
+    let stl_mesh = stl::read_with_quantum(bytes, input_tol).map_err(|error| error.to_string())?;
     timings.read_ms = elapsed_ms(stage);
     let mut mesh = stl_mesh.mesh;
     if mesh.triangles.is_empty() {
         return Err("The STL has no triangles.".into());
     }
 
+    if mm_per_unit != 1.0 {
+        for point in &mut mesh.positions {
+            *point = Point::new(
+                point.x * mm_per_unit,
+                point.y * mm_per_unit,
+                point.z * mm_per_unit,
+            );
+        }
+    }
+    let quantum = stl_mesh.quantum * mm_per_unit;
     let mut options = MeshSolidOptions::default();
-    options.quantum = Some(stl_mesh.quantum);
+    options.quantum = Some(quantum);
     let original_diagonal = diagonal(&mesh);
     let original_triangles = mesh.triangles.len();
     // The encoding quantum says how far a writer could have moved a vertex,
     // but a coarse ASCII file printed in whole millimetres must not make the
     // weld swallow real sub-millimetre features. Cap it at a small share of
     // the part, and keep a floor so a tiny model still welds its duplicates.
-    let weld = (stl_mesh.quantum * 2.0)
+    let weld = (quantum * 2.0)
         .min(original_diagonal * 1e-4)
         .max(original_diagonal * 1e-6)
         .max(1e-9);
@@ -194,7 +223,9 @@ pub fn convert_stl_bytes_with_progress_hint(
     // verifies the hint against the mesh before using it; a wrong hint just
     // falls through to normal reconstruction.
     let mut fast_path: Option<&'static str> = None;
-    let mut hinted = if let Some(hint) = parse_sphere_hint(hint_json) {
+    let mut hinted = if let Some(mut hint) = parse_sphere_hint(hint_json) {
+        hint.center = hint.center.map(|coordinate| coordinate * mm_per_unit);
+        hint.radius *= mm_per_unit;
         progress("checking shape hint");
         let stage = Instant::now();
         let pair = sphere_from_hint(&mesh, hint, tol);
@@ -577,10 +608,33 @@ pub fn convert_with_progress_and_hint(
     progress: js_sys::Function,
     hint: &str,
 ) -> Result<Conversion, JsValue> {
+    convert_with_units(bytes, progress, hint, 1.0)
+}
+
+/// Read input dimensions for the picker independently of WebGPU.
+#[wasm_bindgen]
+pub fn stl_dimensions(bytes: &[u8]) -> Result<Vec<f64>, JsValue> {
+    let mesh = stl::read(bytes, Tolerances::inches())
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let spans = mesh_spans(&mesh);
+    if mesh.triangles.is_empty() || !spans.iter().all(|span| span.is_finite()) {
+        return Err(JsValue::from_str("The STL has no measurable dimensions."));
+    }
+    Ok(spans.to_vec())
+}
+
+/// Interpret source coordinates in the chosen units and write a millimetre STEP.
+#[wasm_bindgen]
+pub fn convert_with_units(
+    bytes: &[u8],
+    progress: js_sys::Function,
+    hint: &str,
+    mm_per_unit: f64,
+) -> Result<Conversion, JsValue> {
     let mut report = |stage: &str| {
         let _ = progress.call1(&JsValue::NULL, &JsValue::from_str(stage));
     };
-    convert_stl_bytes_with_progress_hint(bytes, hint, &mut report)
+    convert_scaled_stl(bytes, hint, mm_per_unit, &mut report)
         .map(|(step, report)| Conversion { step, report })
         .map_err(|error| JsValue::from_str(&error))
 }

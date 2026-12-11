@@ -7,9 +7,9 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; child-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>STL2STEP Browser</title>
   <link rel="icon" href="./favicon.png" type="image/png">
-  <link rel="stylesheet" href="./style.css">
-  <script src="./frame-guard.js?v=35"></script>
-  <script type="module" src="./app.js?v=35"></script>
+  <link rel="stylesheet" href="./style.css?v=36">
+  <script src="./frame-guard.js?v=36"></script>
+  <script type="module" src="./app.js?v=36"></script>
 </head>
 <body>
   <main>
@@ -18,6 +18,15 @@
     <section aria-label="STL conversion">
       <label for="stl">Choose an STL file</label>
       <input id="stl" type="file" accept=".stl">
+      <div class="unit-controls">
+        <label for="input-units">STL units</label>
+        <select id="input-units" aria-describedby="input-dimensions">
+          <option value="1">Millimeters (mm)</option>
+          <option value="10">Centimeters (cm)</option>
+          <option value="25.4">Inches (in)</option>
+        </select>
+      </div>
+      <p id="input-dimensions" class="input-dimensions" aria-live="polite">Select an STL to see its dimensions in millimeters.</p>
       <div class="actions">
         <button id="convert" type="button" disabled>Convert to STEP</button>
         <button id="sample" type="button">Try sample block</button>
@@ -42,7 +51,7 @@
       </div>
       <p id="gpu-stats" class="gpu-stats"></p>
     </section>
-    <p id="details" class="details">Rust/WASM engine · closed manifold STL up to 1 million triangles (50 MB) · analytic planes, cylinders, cones, spheres, tori, sweeps and fitted freeform patches · WebGPU preview and preflight when available · Coordinates in millimeters · Files stay on this device</p>
+    <p id="details" class="details">Rust/WASM engine · closed manifold STL up to 1 million triangles (50 MB) · analytic planes, cylinders, cones, spheres, tori, sweeps and fitted freeform patches · WebGPU preview and preflight when available · STEP exports in millimeters · Files stay on this device</p>
     <footer>
       <a href="https://github.com/deepanshuniwati/stl2step-browser/tree/main">Source</a>
       <a href="../LICENSE">AGPL-3.0</a>
