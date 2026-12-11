@@ -1,7 +1,8 @@
 """Build the Rust/WASM engine and the WebGPU preview into web/.
 
-Requires Rust with the wasm32-unknown-unknown target and wasm-bindgen-cli
-matching the wasm-bindgen version in the crates' Cargo.lock files.
+Requires Rust with the standard browser WebAssembly target (installed by
+web/setup_wasm.py) and wasm-bindgen-cli matching the wasm-bindgen version in
+the crates' Cargo.lock files.
 
 The engine is built as a library only: its native bins (mm-convert, judge
 and the research probes) cannot run on wasm and only add link time. A release
@@ -19,6 +20,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from wasm_target import WASM_TARGET
 
 ROOT = Path(__file__).resolve().parent.parent
 CRATE = ROOT / "rust" / "mesh-mix-engine"
@@ -54,7 +57,7 @@ def cargo_env():
 
 
 def target_wasm(crate, profile):
-    return crate / "target" / "wasm32-unknown-unknown" / profile / (
+    return crate / "target" / WASM_TARGET / profile / (
         "mesh_mix_engine.wasm" if crate == CRATE else "mesh_mix_gpu.wasm"
     )
 
@@ -159,7 +162,7 @@ def compress(path, enabled):
 def build(crate, out, name, profile, optimize_wasm, compress_wasm):
     wasm = target_wasm(crate, profile)
     run(["cargo", "build", "--lib", "--profile", profile,
-         "--target", "wasm32-unknown-unknown",
+         "--target", WASM_TARGET,
          "--manifest-path", str(crate / "Cargo.toml")], env=cargo_env())
     out.mkdir(parents=True, exist_ok=True)
     run(["wasm-bindgen", "--target", "web", "--out-dir", str(out),

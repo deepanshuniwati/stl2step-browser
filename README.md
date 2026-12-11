@@ -163,15 +163,14 @@ Known limits are tracked in [`PERF.md`](rust/mesh-mix-engine/PERF.md),
 
 ## Build and run
 
-Requirements: Rust 1.90+, the standard WebAssembly (`wasm32`) target,
+Requirements: Rust 1.90+ with the standard browser WebAssembly target,
 `wasm-bindgen-cli` 0.2.130, and optionally `wasm-opt` from binaryen.
 
-Rust uses a fixed target triple for browser WebAssembly; the exact rustup
-command below is the one the toolchain requires.
+`python web/setup_wasm.py` installs the browser target and the pinned
+wasm-bindgen CLI; the build scripts use the simple `wasm32` name.
 
 ```powershell
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
+python web/setup_wasm.py                 # browser target + wasm-bindgen
 npm ci                                   # pinned wasm-opt and test tools
 
 python web/build_rust.py                 # release + wasm-opt + gzip
