@@ -48,7 +48,7 @@ passes.
 | **4 · Complex CAD** | ✅ Complete | Bracket fillets, plate/boss tube, exact cam, bevel gear with bore, enclosure, ruled loft |
 | **Optimization** | ✅ Complete | Faster `--lib` Wasm builds, fast local profile, `wasm-opt`, SIMD128, gzip serving, cam and dense-box speedups |
 | **Units and STEP validation** | ✅ Complete | mm/cm/in input, dimension preview, millimetre STEP output, result labels, independent OCP import check |
-| **Dense-mesh fallback** | ✅ Complete | 500k+ genus ≥2 meshes are decimated to 12k triangles and written as a judged faceted STEP |
+| **Dense-mesh fallback** | ✅ Complete | Closed 500k+ meshes are decimated to 12k triangles and written as a judged faceted STEP (genus 0/1 only after the cheap exact detectors fail to match) |
 
 ### Phase 4 results
 
@@ -95,10 +95,13 @@ the native reference conversion timed out.
   that checker is test-only and is not bundled with the browser app.
 - **Fast fallback for oversized topology.** The picker accepts up to 60 MB
   (about 1.2 million binary triangles). A closed edge-manifold mesh at
-  500,000+ triangles with genus 2 or more is decimated to 12,000 triangles,
-  built as a faceted solid and judged against the original mesh. The result is
-  labelled as a faceted STEP with the measured decimation error; the original
-  mesh is never discarded before that check.
+  500,000+ triangles is decimated to 12,000 triangles, built as a faceted
+  solid and judged against the original mesh. Genus 2 or more decimates
+  immediately; genus 0 or 1 first tries the exact detectors whose cost
+  stays flat at that size (box, cone, torus, extrusion, revolution, a gated
+  cylinder, and the browser's sphere hint), so dense exact primitives stay
+  analytic. The result is labelled as a faceted STEP with the measured
+  decimation error; the original mesh is never discarded before that check.
 
 ## From the original Mesh Mix-S2C build
 
@@ -129,10 +132,11 @@ numbers are in the phase tables above.
 | Rust unit/integration tests | **94 passed** |
 | Complex browser suite | **9/9 models pass** |
 | Dense-mesh fallback (`hop.stl`, 1,046,556 triangles) | **11,689-face faceted STEP, judge pass** (48–50 s native · ~75 s browser; retested 2026-12-12 with a byte-identical STEP) |
+| Dense genus 0/1 probes (516–525k triangles, generated) | **Judged faceted STEP in 29–46 s native** instead of >300 s detector timeouts; dense cylinder and box stay exact |
 | Full browser suite, documented static server | **18/18 pass** |
 | Independent STEP import (OCP 7.9, CI only) | **pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **9.83 MB** raw · **3.68 MB gzip** · SIMD128 · cache `?v=41` |
+| Engine Wasm | **9.83 MB** raw · **3.69 MB gzip** · SIMD128 · cache `?v=42` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |

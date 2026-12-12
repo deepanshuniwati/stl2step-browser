@@ -54,6 +54,45 @@ pub(crate) fn try_build(
         .or_else(|| loft::detect(mesh, tol))
 }
 
+/// The dense-mesh subset of [`try_build`], for closed meshes of 500k+
+/// triangles: exact detectors whose cost stays flat at that size, plus the
+/// cylinder detector behind its `O(n)` gate. Measured on 500k-triangle
+/// probes, the cone, torus, extrusion and revolution detectors reject in
+/// under 2.5 s and the box check in milliseconds, while the cam and tube
+/// detectors (and blind cylinder) take minutes to reject curved meshes, so
+/// they are left out here; a dense exact cam or tube comes back as a judged
+/// faceted solid instead. Below the dense floor the full [`try_build`]
+/// order is unchanged.
+pub(crate) fn try_build_dense(
+    mesh: &Triangulation,
+    tol: Tolerances,
+) -> Option<(ShapeKind, Document, MeshSolid)> {
+    if !mesh.is_closed() {
+        return None;
+    }
+    if let Some(box_shape) = boxy::detect(mesh, tol) {
+        return Some(box_shape);
+    }
+    if fill_ratio(mesh).is_some_and(|fill| fill > 0.92) {
+        return None;
+    }
+    if let Some(hit) = cone::detect(mesh, tol) {
+        return Some(hit);
+    }
+    if let Some(hit) = torus::detect(mesh, tol) {
+        return Some(hit);
+    }
+    if let Some(hit) = extrusion::detect(mesh, tol) {
+        return Some(hit);
+    }
+    if cylinder::could_be_cylinder(mesh, tol) {
+        if let Some(hit) = cylinder::detect(mesh, tol) {
+            return Some(hit);
+        }
+    }
+    revolution::detect(mesh, tol)
+}
+
 /// The signed volume's share of the bounding box, if the box is not degenerate.
 pub(crate) fn fill_ratio(mesh: &Triangulation) -> Option<f64> {
     let mut lo = [f64::INFINITY; 3];

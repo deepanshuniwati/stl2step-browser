@@ -39,12 +39,26 @@ def build_dense_block(force: bool = False) -> Path:
     return target
 
 
+def build_dense_meshes(force: bool = False) -> list[Path]:
+    out_dir = ROOT / "output" / "playwright"
+    targets = [out_dir / "lumpy-torus.stl", out_dir / "dense-cylinder.stl"]
+    if force or not all(target.is_file() for target in targets):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [sys.executable, str(ROOT / "web" / "tests" / "make_dense_meshes.py"), str(out_dir)],
+            check=True,
+        )
+    return targets
+
+
 def main() -> None:
     if not FIXTURES.is_dir():
         raise SystemExit(f"Missing fixture directory: {FIXTURES}")
     copied = copy_fixtures()
     dense = build_dense_block("--force" in sys.argv)
-    print(f"Prepared {copied} tracked fixtures and {dense.relative_to(ROOT)}.")
+    dense_meshes = build_dense_meshes("--force" in sys.argv)
+    names = ", ".join(path.relative_to(ROOT) for path in [dense, *dense_meshes])
+    print(f"Prepared {copied} tracked fixtures and {names}.")
 
 
 if __name__ == "__main__":

@@ -59,19 +59,20 @@ only serves application and Wasm files with GET requests. `web/serve.py`
 serves `mesh_mix_engine_bg.wasm.gz` with `Content-Encoding: gzip` when the
 browser accepts it and revalidates the Wasm on each load. A production static
 host should enable gzip or brotli for `.wasm`; the uncompressed file is about
-9.83 MB, the gzip copy about 3.68 MB.
+9.83 MB, the gzip copy about 3.69 MB.
 
 STL coordinates have no built-in unit. Choose millimeters, centimeters or inches
 and check the input dimensions before converting. STEP files and result
 measurements use millimeters. The result labels identify reconstructed solids,
 faceted output and warnings from the solid or fidelity checks.
 
-The picker accepts binary STL up to 60 MB (about 1.2 million triangles). Before
-recognition, a closed edge-manifold mesh at 500,000+ triangles with genus 2 or
-more is decimated to 12,000 triangles, built as a faceted solid and judged
-against the original mesh. The result is labelled as a faceted STEP and shows
-the measured decimation error. Single primitives and the 1M-triangle dense box
-keep their normal fast paths.
+The picker accepts binary STL up to 60 MB (about 1.2 million triangles). A
+closed edge-manifold mesh at 500,000+ triangles is decimated to 12,000
+triangles, built as a faceted solid and judged against the original mesh:
+genus 2 or more decimates immediately, while genus 0 or 1 first tries the
+exact detectors whose cost stays flat at that size. The result is labelled
+as a faceted STEP and shows the measured decimation error. Single primitives
+and the 1M-triangle dense box keep their normal fast paths.
 
 ## Test fixtures
 
@@ -104,7 +105,7 @@ npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-cad-comp
 | `browser-result-labels.js` | Faceted and warning states with controlled worker reports |
 | `browser-curved.js` | Bushing and rotated/translated variant, planar sample |
 | `browser-any.js` | Cone and torus must be analytic |
-| `browser-dense.js` | 1,000,000-triangle block |
+| `browser-dense.js` | 1,000,000-triangle block, dense exact cylinder, dense genus-1 decimated torus |
 | `browser-repair.js` | Open, duplicate, degenerate, shattered, fin, T-junction and self-intersecting blocks |
 | `browser-gpu.js` | WebGPU preview and compute preflight |
 | `browser-gpu-sphere.js` | GPU preflight chooses the exact-sphere path |
@@ -145,7 +146,7 @@ manual workflow run on `main` is the redeploy path once Pages is enabled.
 The current measurements are in
 [`PERF.md`](../rust/mesh-mix-engine/PERF.md):
 
-- engine Wasm **9.83 MB** raw / **3.68 MB gzip** (SIMD128); GPU preview **0.23 MB**;
+- engine Wasm **9.83 MB** raw / **3.69 MB gzip** (SIMD128); GPU preview **0.23 MB**;
 - incremental library build **14 s** (was 110 s with native bins);
 - fast-profile rebuild **4.9 s**;
 - cam **4.9 s** native / **8.8 s** browser, 4 faces;

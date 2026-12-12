@@ -28,14 +28,16 @@ codegen unit.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **9,824,643 B** (−21.8%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,683,506 B** (−6.9%) |
+| Engine Wasm | 12,565,851 B | **9,826,671 B** (−21.8%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,688,370 B** (−6.8%) |
 | GPU preview Wasm | 427,252 B | **232,700 B** |
 | GPU preview, gzip | — | **97,157 B** |
 
 The size rows were re-measured after the STL2STEP Browser rename, the first
 Phase 5 blend-first gate, the SIMD128 build and the STL-units/STEP-validation
-change (2026-12-11); the timing rows above are from the 2026-12-08 baseline.
+change (2026-12-11), and again after the dense genus 0/1 route and the judge
+far-point budget (2026-12-12: +2,028 B raw, +4,864 B gzip); the timing rows
+above are from the 2026-12-08 baseline.
 SIMD128 also made the optimized Wasm smaller (9,736,720 B vs 10,088,944 B
 non-SIMD) and the four slow browser cases 8–14% faster back-to-back: cam
 9.46→8.28 s, bevel 25.87→22.22 s, bracket 15.38→14.11 s, wavy 123.15→110.13 s,
@@ -54,7 +56,7 @@ fallback (no binaryen) leaves the engine at about 10.9 MB.
 Gzip dominates the transfer result: stripping names saves a lot of raw bytes
 but compresses away to about 0.19 MB over the wire. If a host serves the Wasm
 raw, `wasm-opt` saves the full 2.47 MB; if it serves gzip/brotli, the larger
-win is enabling compression at all (12.6 MB → 3.68 MB).
+win is enabling compression at all (12.6 MB → 3.69 MB).
 
 `web/build_rust.py` writes `.wasm.gz` and, when Python's `brotli` module is
 present, `.wasm.br`. `web/serve.py` chooses `.br`/`.gz` from
@@ -143,6 +145,34 @@ The simplifier reports a 0.0397 mm worst error; the judge reports 100% within
 planar faces and one valid solid in OCP. The original mesh is kept only for
 the judge and is not exported.
 
+### Dense genus 0/1 meshes (measured 2026-12-12)
+
+Closed meshes at 500k+ triangles with genus 0 or 1 used to run every
+primitive detector and then general recognition. On generated probes with
+known genus (a 516,800-triangle lumpy sphere and a 524,800-triangle torus
+with a modulated tube radius), the cylinder detector alone took 104–112 s
+to reject, cam 56–109 s, tube ran past a 300 s timeout, and an exact
+516,800-triangle sphere timed out in general recognition (all native).
+They now try only the exact detectors whose cost stays flat at this size
+(box, cone, torus, extrusion, revolution, and cylinder behind an `O(n)`
+normal-bucket/azimuth/radius gate), then decimate to 12,000 triangles and
+judge the faceted result against the original:
+
+| Case | Before | After (native wall) |
+|---|---|---|
+| Lumpy torus, 524,800 tris, genus 1 | >300 s timeout in detectors | **28.7 s**, 11,887 faceted faces, judge pass |
+| Lumpy sphere, 516,800 tris, genus 0 | >300 s timeout in detectors | **46.0 s**, 11,872 faceted faces, judge pass (rechecked) |
+| Exact sphere, 516,800 tris, no GPU hint | >300 s timeout in recognition | **39.0 s** judged faceted; the browser hint keeps the exact sphere |
+| Exact cylinder, 546,000 tris | 0.4 s detector, analytic | still analytic (3 faces) via the gate |
+| Dense box, 1,000,000 tris | analytic box | unchanged |
+
+One judge cost fell out of the sphere probe: exact far-point
+re-measurement ran ~0.3 s per query against the 11,872-face shape (1,098
+far points, ~330 s). It is now skipped when every face is planar (the BVH
+triangle distance is already exact) and bounded by a far-points × faces
+work budget otherwise; the sphere judge itself takes ~5 s including the
+450k-point recheck.
+
 ## What was not changed
 
 - Recognition order and the general kernel path are unchanged.
@@ -157,11 +187,11 @@ the judge and is not exported.
 
 1. Optimize `ogeom-recon` region finding/freeform fitting for the wavy case;
    this is the largest remaining kernel cost.
-2. Measure the real 382k scan and dense closed genus 0/1 meshes at 500k+
-   triangles that are not single primitives. Today only genus ≥ 2 takes the
-   judged decimation route, so those meshes still run every primitive
-   detector and then general recognition; decide from timings whether the
-   faceted route should cover them.
+2. Measure the real 382k scan (below the 500k floor) and dense open or
+   non-manifold meshes, which cannot take the closed-mesh decimation route
+   yet; decide from timings whether a judged route should cover them.
+   Dense closed genus 0/1 now decimates after the cheap exact detectors
+   (see "Dense genus 0/1 meshes" above).
 3. Profile the bevel loft/bore build and try fewer than nine profile
    segments if the volume rule and judges still pass.
 4. SIMD128 is shipped (see the size table above). Next: measure relaxed-SIMD

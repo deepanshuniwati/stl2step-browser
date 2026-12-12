@@ -53,6 +53,12 @@ const POINTS_MAX: usize = 150_000;
 const POINTS_PER_TRIANGLE: usize = 30;
 const RECHECK_POINTS_MAX: usize = 450_000;
 
+/// Work budget for exact far-point re-measurement, in far points x faces.
+/// One `PointDistance` query against a many-face shape costs a fraction of
+/// a second (measured ~0.3 s on an 11.8k-face shape), so an unbounded loop
+/// could dominate the whole conversion.
+const FAR_EXACT_WORK_BUDGET: usize = 1_000_000;
+
 const DEG: f64 = 180.0 / std::f64::consts::PI;
 
 /// The farthest a single face may stand off the mesh before the result is
@@ -562,7 +568,20 @@ fn compare(
         .map(|(index, _)| index)
         .take(2000)
         .collect();
+    // Exact re-measurement against the B-rep faces only refines the BVH
+    // tessellation distance. When every face is planar the facet triangles
+    // are the faces themselves, so the BVH distance is already exact and
+    // the loop is skipped; for curved shapes the loop's work is bounded
+    // (see FAR_EXACT_WORK_BUDGET), and skipping it only leaves the coarser
+    // BVH distances in place, as when PointDistance is unavailable.
+    let all_planar = welded
+        .faces
+        .iter()
+        .all(|(face, _)| face_kind(document, face) == "plane");
+    let far_work = far.len().saturating_mul(welded.faces.len());
     if !far.is_empty()
+        && !all_planar
+        && far_work <= FAR_EXACT_WORK_BUDGET
         && let Ok(points) = PointDistance::of(document.model(), shape, Tolerances::millimetres())
     {
         for index in far {

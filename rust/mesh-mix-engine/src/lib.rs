@@ -150,10 +150,11 @@ fn diagonal(mesh: &Triangulation) -> f64 {
         .sqrt()
 }
 
-/// A closed mesh this large with genus two or more is decimated before
-/// recognition. The general path takes minutes in native code and far longer
-/// in the browser's Wasm build, while every single-primitive fast path is
-/// genus zero or one.
+/// A closed mesh this large is decimated before general recognition. The
+/// general path takes minutes in native code and far longer in the
+/// browser's Wasm build. Genus two or more decimates immediately (no
+/// single primitive has that genus); genus zero or one first tries the
+/// exact detectors whose cost stays flat at this size.
 const COMPLEX_MESH_TRIANGLES: usize = 500_000;
 
 /// How many triangles the dense-mesh route keeps. The existing bracket family
@@ -195,15 +196,32 @@ fn closed_manifold_euler_characteristic(mesh: &Triangulation) -> Option<i64> {
     Some(mesh.positions.len() as i64 - unique + mesh.triangles.len() as i64)
 }
 
-/// The genus of a large closed, edge-manifold mesh, or `None` when the mesh is
-/// below the size floor, open, non-manifold, or genus zero or one. The floor
+/// The genus of a large closed, edge-manifold mesh of any genus, or `None`
+/// when the mesh is below the size floor, open, or non-manifold. The floor
 /// is a parameter so the topology check can be tested on small fixtures.
-fn complex_mesh_genus(mesh: &Triangulation, triangle_floor: usize) -> Option<i64> {
+fn closed_dense_genus(mesh: &Triangulation, triangle_floor: usize) -> Option<i64> {
     if mesh.triangles.len() < triangle_floor {
         return None;
     }
     let euler = closed_manifold_euler_characteristic(mesh)?;
-    (euler < 0).then(|| (3 - euler) / 2)
+    (euler <= 2 && euler % 2 == 0).then(|| (2 - euler) / 2)
+}
+
+/// Decimate a dense mesh to the faceted-route target, returning the reduced
+/// mesh with its triangle count, measured error and target flag.
+fn decimate_for_facets(
+    mesh: &Triangulation,
+    tol: Tolerances,
+) -> Result<(Triangulation, usize, f64, bool), String> {
+    let simplified = simplify(mesh, Target::Triangles(SIMPLIFIED_TRIANGLES), tol)
+        .map_err(|error| error.to_string())?;
+    let count = simplified.mesh.triangles.len();
+    Ok((
+        simplified.mesh,
+        count,
+        simplified.error,
+        simplified.target_met,
+    ))
 }
 
 /// Convert a binary or ASCII STL to STEP.
@@ -275,33 +293,36 @@ fn convert_scaled_stl(
     let mut options = MeshSolidOptions::default();
     options.quantum = Some(quantum);
 
-    // A large closed mesh with genus two or more cannot be any single
-    // primitive, and its general recognition is far outside a browser
-    // session. Decimate it, build the reduced mesh as facets, and keep the
-    // original for the judge so lost detail is still measured.
+    // A large closed mesh cannot go through general recognition in a
+    // browser session: on dense curved probes the primitive detectors alone
+    // took minutes each to reject, and recognition did not finish at all.
+    // Genus two or more also cannot be any single primitive, so those
+    // meshes decimate immediately. Genus zero or one meshes first get the
+    // sphere hint and the cheap exact detectors below, and only decimate
+    // when none of them match. The reduced mesh is built as facets and
+    // kept honest by judging it against the original, retained for that
+    // judge only.
     let mut judge_mesh: Option<Triangulation> = None;
     let mut decimation: Option<(usize, f64, bool)> = None;
     let mut simplified_faceted = false;
+    let mut dense_closed_genus: Option<i64> = None;
     if mesh.triangles.len() >= COMPLEX_MESH_TRIANGLES {
         progress("checking mesh complexity");
-        if let Some(genus) = complex_mesh_genus(&mesh, COMPLEX_MESH_TRIANGLES) {
+        dense_closed_genus = closed_dense_genus(&mesh, COMPLEX_MESH_TRIANGLES);
+        if let Some(genus) = dense_closed_genus.filter(|genus| *genus >= 2) {
             progress("simplifying dense mesh");
             let stage = Instant::now();
-            let simplified = simplify(&mesh, Target::Triangles(SIMPLIFIED_TRIANGLES), tol)
-                .map_err(|error| {
+            let (reduced, count, error, target_met) =
+                decimate_for_facets(&mesh, tol).map_err(|error| {
                     format!(
                         "This mesh has {original_triangles} triangles with genus {genus}, \
                          and it could not be simplified for browser conversion: {error}"
                     )
                 })?;
             timings.simplify_ms = elapsed_ms(stage);
-            decimation = Some((
-                simplified.mesh.triangles.len(),
-                simplified.error,
-                simplified.target_met,
-            ));
+            decimation = Some((count, error, target_met));
             judge_mesh = Some(mesh);
-            mesh = simplified.mesh;
+            mesh = reduced;
             simplified_faceted = true;
         }
     }
@@ -331,10 +352,37 @@ fn convert_scaled_stl(
     if !simplified_faceted && hinted.is_none() {
         progress("checking primitives");
         let stage = Instant::now();
-        if let Some((kind, document, out)) = shapes::try_build(&mesh, tol) {
+        let found = if dense_closed_genus.is_some() {
+            shapes::try_build_dense(&mesh, tol)
+        } else {
+            shapes::try_build(&mesh, tol)
+        };
+        if let Some((kind, document, out)) = found {
             timings.recognize_ms = elapsed_ms(stage);
             fast_path = Some(kind);
             hinted = Some((document, out));
+        }
+    }
+
+    // A dense closed mesh that no cheap exact detector matched: decimate
+    // and build facets instead of paying for the expensive detectors and
+    // general recognition that do not finish in a browser session.
+    if !simplified_faceted && hinted.is_none() {
+        if let Some(genus) = dense_closed_genus {
+            progress("simplifying dense mesh");
+            let stage = Instant::now();
+            let (reduced, count, error, target_met) =
+                decimate_for_facets(&mesh, tol).map_err(|error| {
+                    format!(
+                        "This mesh has {original_triangles} triangles with genus {genus}, \
+                         and it could not be simplified for browser conversion: {error}"
+                    )
+                })?;
+            timings.simplify_ms = elapsed_ms(stage);
+            decimation = Some((count, error, target_met));
+            judge_mesh = Some(mesh);
+            mesh = reduced;
+            simplified_faceted = true;
         }
     }
 
@@ -785,17 +833,15 @@ mod complexity_tests {
     }
 
     #[test]
-    fn complex_genus_gate_finds_high_genus_but_not_boxes_or_tori() {
-        let plate_mesh = fixture("tests/models/cad_plate_holes.stl");
-        assert_eq!(
-            complex_mesh_genus(&plate_mesh, 0),
-            Some(5),
-            "the five-hole plate has genus 5"
-        );
+    fn dense_genus_gate_covers_boxes_tori_and_rejects_open_meshes() {
         let box_mesh = fixture("output/playwright/box-primitive.stl");
-        assert!(complex_mesh_genus(&box_mesh, 0).is_none());
+        assert_eq!(closed_dense_genus(&box_mesh, 0), Some(0));
         let torus_mesh = fixture("output/playwright/torus-2560.stl");
-        assert!(complex_mesh_genus(&torus_mesh, 0).is_none());
-        assert!(complex_mesh_genus(&plate_mesh, 1_000_000).is_none());
+        assert_eq!(closed_dense_genus(&torus_mesh, 0), Some(1));
+        let plate_mesh = fixture("tests/models/cad_plate_holes.stl");
+        assert_eq!(closed_dense_genus(&plate_mesh, 0), Some(5));
+        assert!(closed_dense_genus(&box_mesh, 1_000_000).is_none());
+        let open_mesh = fixture("output/playwright/open.stl");
+        assert!(closed_dense_genus(&open_mesh, 0).is_none());
     }
 }

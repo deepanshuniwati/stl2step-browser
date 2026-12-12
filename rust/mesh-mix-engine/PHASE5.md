@@ -125,6 +125,12 @@ Risks: scan meshes are noisy, so aggressive merging can lose real features.
 Every candidate must be checked against the judge; a faceted fallback stays
 available.
 
+Measured 2026-12-12 (see `PERF.md`, "Dense genus 0/1 meshes"): closed
+meshes at 500k+ triangles now decimate to 12,000 triangles and are judged
+as facets against the original after the cheap exact detectors run, on
+synthetic genus 0/1 probes that previously timed out in the detectors.
+The 382k reference scan is below that floor, so M2 proper is unchanged.
+
 ### M3 — Wavy freeform recognition
 
 Goal: cut the wavy conversion from about 115 s to under 60 s (stretch: under

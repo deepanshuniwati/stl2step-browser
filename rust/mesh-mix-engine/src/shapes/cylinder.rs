@@ -6,6 +6,7 @@
 //! slightly more than a cylinder (a taper, a chamfer, a cap that is not
 //! flat) leaves the fast path rather than being approximated by one.
 
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 
 use ogeom::algo::{MeshSolid, make_cylinder};
@@ -107,6 +108,162 @@ pub(crate) fn detect(
         return Some(("cylinder", document, solid));
     }
     None
+}
+
+/// A cheap necessary-condition check for being a cylinder, in `O(n)` time.
+///
+/// The full detector clusters face normals, which is fast on a cylinder but
+/// minutes on a dense curved mesh with a distinct normal per triangle
+/// (measured 38–112 s to reject 500k-triangle spheres and tori, against
+/// 0.4 s to accept a dense cylinder). Dense meshes therefore ask this gate
+/// first: bucket face areas by quantized unsigned normal direction (a
+/// cylinder's caps land in one large bucket and name the axis), then verify
+/// every triangle is a cap (normal along the axis, vertices at one end) or
+/// lateral (normal across the axis, vertices at one radius, normals spread
+/// over at least six azimuths). Passing the gate only earns the full
+/// detector, which still verifies everything.
+pub(crate) fn could_be_cylinder(mesh: &Triangulation, tol: Tolerances) -> bool {
+    if !mesh.is_closed() || mesh.positions.len() < 6 || mesh.triangles.len() < 8 {
+        return false;
+    }
+    let Some((lo, hi)) = bounds(mesh) else {
+        return false;
+    };
+    let diagonal = norm(sub(hi, lo));
+    let largest = lo
+        .iter()
+        .chain(hi.iter())
+        .fold(0.0_f64, |acc, value| acc.max(value.abs()));
+    if !diagonal.is_finite() || diagonal <= 0.0 {
+        return false;
+    }
+    let linear = (diagonal * LINEAR_SHARE)
+        .max(largest * 5e-7)
+        .max(tol.confusion());
+    let Some(faces) = face_data(mesh) else {
+        return false;
+    };
+    if faces
+        .iter()
+        .any(|face| face.area <= 0.0 || !face.area.is_finite())
+    {
+        return false;
+    }
+    let total_area: f64 = faces.iter().map(|face| face.area).sum();
+    if !total_area.is_finite() || total_area <= 0.0 {
+        return false;
+    }
+
+    let mut buckets: HashMap<(i64, i64, i64), (f64, Vec3)> = HashMap::new();
+    for face in &faces {
+        let normal = face.normal;
+        let sign = match normal.iter().find(|component| component.abs() > 1e-12) {
+            Some(component) if *component < 0.0 => -1.0,
+            _ => 1.0,
+        };
+        let direction = scale(normal, sign);
+        let key = (
+            (direction[0] * 4096.0).round() as i64,
+            (direction[1] * 4096.0).round() as i64,
+            (direction[2] * 4096.0).round() as i64,
+        );
+        let entry = buckets.entry(key).or_insert((0.0, [0.0; 3]));
+        entry.0 += face.area;
+        entry.1 = add(entry.1, scale(direction, face.area));
+    }
+    let Some(&(best_area, best_sum)) = buckets.values().max_by(|a, b| a.0.total_cmp(&b.0)) else {
+        return false;
+    };
+    // One cap of even a tall cylinder covers far more area than any single
+    // direction on a curved surface.
+    if best_area < total_area * 0.004 {
+        return false;
+    }
+    let Some(axis) = unit(best_sum) else {
+        return false;
+    };
+
+    let center = scale(add(lo, hi), 0.5);
+    let axis_point = sub(center, scale(axis, dot(center, axis)));
+    let frame_of = |point: Vec3| -> (f64, f64) {
+        let offset = sub(point, axis_point);
+        let along = dot(offset, axis);
+        (along, norm(sub(offset, scale(axis, along))))
+    };
+    let (mut along_lo, mut along_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for position in &mesh.positions {
+        let (along, _) = frame_of(point(*position));
+        along_lo = along_lo.min(along);
+        along_hi = along_hi.max(along);
+    }
+    if !along_lo.is_finite() || !along_hi.is_finite() || along_hi - along_lo <= 0.0 {
+        return false;
+    }
+
+    // ~0.6 degrees of normal slack on top of the encoding share: a faceted
+    // cylinder's cap normals are parallel to the axis and its side normals
+    // perpendicular to it, up to single-precision coordinates.
+    let band = (linear / diagonal).clamp(0.0, 0.01) + 0.01;
+    let cap_cos = 1.0 - 0.5 * band * band;
+    let axial_tol = (linear * 4.0).max(diagonal * 1e-6);
+    // Radius constancy alone passes a box (its corners are concyclic), so
+    // also require the side normals to spread around the axis: a cylinder
+    // the full detector accepts has at least six sides, a box four.
+    let reference = if axis[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let Some(side_u) = unit(cross(axis, reference)) else {
+        return false;
+    };
+    let side_v = cross(axis, side_u);
+    let mut lateral_bins: HashSet<i64> = HashSet::new();
+    let (mut radial_lo, mut radial_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut lateral, mut caps_lo, mut caps_hi) = (0usize, 0usize, 0usize);
+    for (face, triangle) in faces.iter().zip(&mesh.triangles) {
+        let mut vertices = [[0.0; 3]; 3];
+        for (slot, index) in triangle.iter().enumerate() {
+            let Some(position) = mesh.positions.get(*index as usize) else {
+                return false;
+            };
+            vertices[slot] = point(*position);
+        }
+        let alignment = dot(face.normal, axis).abs();
+        if alignment <= band {
+            lateral += 1;
+            let azimuth = dot(face.normal, side_v).atan2(dot(face.normal, side_u));
+            let bin = (((azimuth + PI) / TAU) * 64.0).floor() as i64;
+            lateral_bins.insert(bin.rem_euclid(64));
+            for vertex in vertices {
+                let (_, radius) = frame_of(vertex);
+                radial_lo = radial_lo.min(radius);
+                radial_hi = radial_hi.max(radius);
+            }
+        } else if alignment >= cap_cos {
+            let (mut near_lo, mut near_hi) = (true, true);
+            for vertex in vertices {
+                let (along, _) = frame_of(vertex);
+                near_lo &= (along - along_lo).abs() <= axial_tol;
+                near_hi &= (along - along_hi).abs() <= axial_tol;
+            }
+            if near_lo && !near_hi {
+                caps_lo += 1;
+            } else if near_hi && !near_lo {
+                caps_hi += 1;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+    lateral > 0
+        && caps_lo > 0
+        && caps_hi > 0
+        && lateral_bins.len() >= 6
+        && radial_hi.is_finite()
+        && radial_hi - radial_lo <= 2.0 * axial_tol
 }
 
 /// A fitted cylinder: the axis and radius of the lateral surface, the point
@@ -801,6 +958,58 @@ mod tests {
             .shape
         });
         assert!(detect(&mesh, tolerance()).is_none());
+    }
+
+    #[test]
+    fn cylinder_gate_accepts_cylinders_and_rejects_sphere_box_and_cone() {
+        let mut cylinder = cylinder_mesh([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        quantize(&mut cylinder);
+        assert!(could_be_cylinder(&cylinder, tolerance()));
+
+        let mut tilted = cylinder_mesh([3.0, -2.0, 5.0], [1.0, 2.0, 3.0], [0.0, 1.0, 0.0]);
+        quantize(&mut tilted);
+        assert!(could_be_cylinder(&tilted, tolerance()));
+
+        let mut sphere = triangulated(|model| {
+            make_sphere(
+                model,
+                Frame::about(Point::ORIGIN, Direction::Z),
+                10.0,
+                tolerance(),
+            )
+            .expect("sphere")
+            .shape
+        });
+        quantize(&mut sphere);
+        assert!(!could_be_cylinder(&sphere, tolerance()));
+
+        let mut cone = triangulated(|model| {
+            make_cone(
+                model,
+                frame([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+                10.0,
+                0.0,
+                20.0,
+                tolerance(),
+            )
+            .expect("cone")
+            .shape
+        });
+        quantize(&mut cone);
+        assert!(!could_be_cylinder(&cone, tolerance()));
+
+        let mut bx = triangulated(|model| {
+            make_box(
+                model,
+                frame([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+                (40.0, 30.0, 20.0),
+                tolerance(),
+            )
+            .expect("box")
+            .shape
+        });
+        quantize(&mut bx);
+        assert!(!could_be_cylinder(&bx, tolerance()));
     }
 
     #[test]
