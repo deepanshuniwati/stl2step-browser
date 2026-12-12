@@ -128,14 +128,14 @@ numbers are in the phase tables above.
 
 | Check | Result |
 |---|---|
-| Rust unit/integration tests | **94 passed** |
+| Rust unit/integration tests | **96 passed** |
 | Complex browser suite | **9/9 models pass** |
-| Dense-mesh fallback (`hop.stl`, 1,046,556 triangles) | **11,689-face faceted STEP, judge pass** (48–50 s native · ~75 s browser; retested 2026-12-12 with a byte-identical STEP) |
+| Dense-mesh fallback (`hop.stl`, 1,046,556 triangles) | **7,881-face faceted STEP, judge pass** (48 s native · 69 s browser; error-budget decimation to 8,130 triangles, browser STEP byte-identical to native) |
 | Dense genus 0/1 probes (516–525k triangles, generated) | Historical fixed-count baseline in [PERF.md](rust/mesh-mix-engine/PERF.md). Current tests also cover two narrow through-holes. |
 | Full browser suite, documented static server | **18/18 pass** |
 | Independent STEP import (OCP 7.9, CI only) | **pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **9.83 MB** raw · **3.69 MB gzip** · SIMD128 · cache `?v=42` |
+| Engine Wasm | **9.83 MB** raw · **3.69 MB gzip** · SIMD128 · cache `?v=43` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |
