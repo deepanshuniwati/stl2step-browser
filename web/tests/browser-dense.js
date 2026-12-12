@@ -1,5 +1,6 @@
 async (page) => {
-  const origin = "http://127.0.0.1:8765";
+  const current = page.url();
+  const origin = /^https?:/.test(current) ? new URL(current).origin : "http://127.0.0.1:8765";
   await page.goto(origin + "/web/");
   const status = page.getByRole("status");
   const ready = status.filter({hasText: /six planar faces\. 40 × 30 × 20 mm overall/});
@@ -12,13 +13,22 @@ async (page) => {
     const start = Date.now();
     await picker.setInputFiles(input);
     await convert.click();
-    await status.filter({hasText: pattern}).waitFor({timeout});
+    await status.filter({hasText: pattern}).or(page.locator("#status.error")).waitFor({timeout});
     const message = await status.innerText();
+    if (await page.locator("#status.error").isVisible()) throw new Error(savedAs + ": " + message);
     const [file] = await Promise.all([
       page.waitForEvent("download"), download.click(),
     ]);
     if (file.suggestedFilename() !== savedAs) throw new Error(file.suggestedFilename());
     await file.saveAs("output/playwright/" + savedAs);
+    const report = await page.evaluate(() => window.meshMixLastResult?.report);
+    if (report?.judge?.ok !== true || report.closed !== true || report.step_solids !== 1) {
+      throw new Error(savedAs + ": " + message);
+    }
+    if (report.simplified && (!report.decimation_target_met ||
+        !Number.isFinite(report.decimation_error) || report.decimation_error > report.decimation_budget)) {
+      throw new Error(savedAs + ": simplification exceeded its budget");
+    }
     return {message, elapsed: (Date.now() - start) / 1000};
   }
 
@@ -41,7 +51,7 @@ async (page) => {
   // the expensive detectors and general recognition that do not finish.
   const torus = await convertAndSave(
     "output/playwright/lumpy-torus.stl", "lumpy-torus.step", /faceted faces/, 300_000);
-  if (!torus.message.includes("simplified to 12,000 triangles")) throw new Error(torus.message);
+  if (!torus.message.includes("Collapse error budget")) throw new Error(torus.message);
   if (!torus.message.includes("decimation error")) throw new Error(torus.message);
 
   // A dense exact cylinder keeps its analytic fast path at this size.
@@ -49,5 +59,8 @@ async (page) => {
     "output/playwright/dense-cylinder.stl", "dense-cylinder.step",
     /3 CAD faces \(2 planes, 1 cylinder\)/, 180_000);
 
-  return {message, elapsed, torus, cylinder};
+  const thinHoles = await convertAndSave(
+    "output/playwright/dense-thin-holes.stl", "dense-thin-holes.step", /Faceted STEP/, 720_000);
+
+  return {message, elapsed, torus, cylinder, thinHoles};
 }

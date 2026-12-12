@@ -16,6 +16,17 @@ async (page) => {
       warning: false,
       simplifiedNote: true,
     },
+    {
+      method: "faceted",
+      ok: true,
+      simplified: true,
+      simplified_triangles: 16000,
+      decimation_error: 0.05,
+      decimation_budget: 0.03,
+      label: "STEP exported with warnings",
+      warning: true,
+      budgetWarning: true,
+    },
     {method: "cad", ok: false, label: "STEP exported with warnings", warning: true},
     {method: "faceted", fallback: "faceted", ok: false, label: "STEP exported with warnings", warning: true},
   ];
@@ -51,6 +62,9 @@ async (page) => {
       }
       if (item.method === "faceted" && !(await status.innerText()).includes("uses planar facets")) {
         throw new Error("Faceted result did not describe its geometry");
+      }
+      if (item.budgetWarning && !(await status.innerText()).includes("did not meet its error budget")) {
+        throw new Error("Faceted result did not explain the error budget warning");
       }
       if (item.simplifiedNote && !(await status.innerText()).includes("simplified to 12,000 triangles")) {
         throw new Error("Simplified faceted result did not describe the decimation");

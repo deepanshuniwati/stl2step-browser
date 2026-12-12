@@ -1,13 +1,13 @@
 // Rust/WASM engine worker. The Rust crate owns mesh recognition, B-rep
 // construction and STEP I/O; this worker only moves bytes.
 
-import init, {convert_with_units, stl_dimensions} from "./rust-engine/mesh_mix_engine.js?v=42";
+import init, {convert_with_units, stl_dimensions} from "./rust-engine/mesh_mix_engine.js?v=43";
 
 let ready;
 self.onmessage = async ({data}) => {
   try {
-    ready ??= init({module_or_path: new URL("./rust-engine/mesh_mix_engine_bg.wasm?v=42", import.meta.url)});
-    await ready;
+    ready ??= init({module_or_path: new URL("./rust-engine/mesh_mix_engine_bg.wasm?v=43", import.meta.url)});
+    const wasm = await ready;
     const bytes = new Uint8Array(data.bytes);
     if (data.inspect) {
       const spans = stl_dimensions(bytes);
@@ -23,7 +23,8 @@ self.onmessage = async ({data}) => {
     const step = result.step;
     const report = result.report;
     result.free();
-    self.postMessage({type: "result", attemptId: data.attemptId, step, report}, [step.buffer]);
+    const wasmMemoryBytes = wasm.memory.buffer.byteLength;
+    self.postMessage({type: "result", attemptId: data.attemptId, step, report, wasmMemoryBytes}, [step.buffer]);
   } catch (error) {
     console.error(error);
     self.postMessage({type: "error", attemptId: data.attemptId, message: String(error.message || error)});

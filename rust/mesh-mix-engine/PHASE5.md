@@ -55,7 +55,7 @@ results at least as good as the baseline.
 
 Phase 5 succeeds when:
 
-1. A full 382k-triangle scan converts inside the 30-minute limit, with the
+1. A full 382k-triangle scan converts inside the normal browser deadline, with the
    judge passing and the STEP readable.
 2. Wavy freeform is at least twice as fast as the baseline (target under 60 s;
    stretch target under 30 s) while keeping 4 CAD faces and the current judge
@@ -96,8 +96,16 @@ counters remain.
 
 ### M2 — Scan conversion speed
 
-Goal: make a full 382k-triangle scan complete inside the 30-minute limit; then
-reduce it further if the profile shows a safe win.
+Goal: make the full 382k-triangle scan complete inside the normal browser
+conversion deadline (about 7m 44s for that binary STL). The earlier 30-minute
+timeout remains a historical benchmark.
+
+For an owned local scan, place it at `output/playwright/scan-382k.stl`, open
+`http://127.0.0.1:8765/web/?scan` in Playwright CLI, and run
+`web/tests/browser-bench.js` in that session. The harness uses the app's worker
+deadline and reports elapsed time, fidelity, stage timings and Wasm linear
+memory capacity for a completed run. To use a different fixture in that output
+directory, pass its filename as the `scan` query value.
 
 Likely areas, to be confirmed by M1:
 
@@ -115,7 +123,7 @@ Experiments, in order:
 
 Acceptance:
 
-- the 382k scan completes inside 30 minutes;
+- the 382k scan completes within the normal browser deadline;
 - judge `within2 >= 0.99` (or the existing scan-kind threshold) and `ok`;
 - face count and volume are stable against the reference result;
 - the full 18-test browser suite passes;
@@ -125,11 +133,9 @@ Risks: scan meshes are noisy, so aggressive merging can lose real features.
 Every candidate must be checked against the judge; a faceted fallback stays
 available.
 
-Measured 2026-12-12 (see `PERF.md`, "Dense genus 0/1 meshes"): closed
-meshes at 500k+ triangles now decimate to 12,000 triangles and are judged
-as facets against the original after the cheap exact detectors run, on
-synthetic genus 0/1 probes that previously timed out in the detectors.
-The 382k reference scan is below that floor, so M2 proper is unchanged.
+The first 500k+ closed-mesh route used a fixed triangle target. The current
+route uses an error budget and checks topology after simplification. The
+382k reference scan falls below that cutoff and still needs a browser run.
 
 ### M3 — Wavy freeform recognition
 

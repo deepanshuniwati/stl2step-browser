@@ -6,7 +6,32 @@
 // Each fixture starts from a fresh page, so `elapsed` includes Wasm startup;
 // `report.timings.total_ms` is conversion time only.
 async (page) => {
-  const origin = "http://127.0.0.1:8765";
+  const app = new URL(page.url());
+  const origin = app.origin;
+  if (app.searchParams.has("scan")) {
+    // Use the normal UI and its actual conversion deadline for owner-provided scans.
+    const filename = app.searchParams.get("scan") || "scan-382k.stl";
+    if (!/^[a-z0-9_. -]+\.stl$/i.test(filename)) throw new Error("Use an STL filename in output/playwright.");
+    await page.goto(origin + "/web/");
+    await page.getByLabel("Choose an STL file").setInputFiles("output/playwright/" + filename);
+    const start = Date.now();
+    await page.getByRole("button", {name: "Convert to STEP"}).click();
+    const status = page.locator("#status");
+    const link = page.getByRole("link", {name: "Download STEP"});
+    await status.filter({has: page.locator("strong")}).or(page.locator("#status.error"))
+      .waitFor({timeout: 1_260_000});
+    const result = await page.evaluate(() => window.meshMixLastResult);
+    return {
+      name: filename,
+      elapsed: (Date.now() - start) / 1000,
+      exported: await link.isVisible(),
+      message: await status.innerText(),
+      // Wasm linear memory grows monotonically in a fresh worker. The value
+      // is allocated capacity on completion, excluding non-Wasm browser memory.
+      wasmMemoryBytes: result?.wasmMemoryBytes ?? null,
+      report: result?.report ?? null,
+    };
+  }
   const fixtures = [
     ["block", "/web/samples/block.stl"],
     ["dense-block", "/output/playwright/dense-block.stl"],

@@ -10,6 +10,7 @@
 pub mod fidelity;
 mod repair;
 mod shapes;
+mod stl_bounds;
 
 // A STEP is judged against the same repaired and oriented mesh the converter
 // recognised its surfaces in, and that a cavity's inner wall faces into the
@@ -150,78 +151,86 @@ fn diagonal(mesh: &Triangulation) -> f64 {
         .sqrt()
 }
 
-/// A closed mesh this large is decimated before general recognition. The
-/// general path takes minutes in native code and far longer in the
-/// browser's Wasm build. Genus two or more decimates immediately (no
-/// single primitive has that genus); genus zero or one first tries the
-/// exact detectors whose cost stays flat at this size.
-const COMPLEX_MESH_TRIANGLES: usize = 500_000;
+/// Dense closed meshes use bounded faceting if exact recognition is unavailable.
+const DENSE_TRIANGLES: usize = 500_000;
+/// Keep faceted STEP construction and read-back within a browser-sized budget.
+const MAX_FACET_TRIANGLES: usize = 48_000;
 
-/// How many triangles the dense-mesh route keeps. The existing bracket family
-/// is about 12k triangles; the decimated mesh is built as facets and judged
-/// against the original, so detail lost here is still caught by that judge.
-const SIMPLIFIED_TRIANGLES: usize = 12_000;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MeshTopology {
+    shells: usize,
+    handles: i64,
+}
 
-/// The Euler characteristic of a closed, edge-manifold triangle mesh.
-///
-/// `None` when the mesh is open or an edge is not shared by exactly two
-/// triangles: the count is only exact for a closed manifold.
-fn closed_manifold_euler_characteristic(mesh: &Triangulation) -> Option<i64> {
-    if !mesh.is_closed() {
+fn root(parents: &mut [usize], mut index: usize) -> usize {
+    while parents[index] != index {
+        parents[index] = parents[parents[index]];
+        index = parents[index];
+    }
+    index
+}
+
+/// Traverse paired, oppositely directed edges. Their face adjacency gives
+/// shell count even when two shells share a vertex. In that case the mesh
+/// has a pinched vertex and is not eligible for closed-manifold faceting.
+fn closed_topology(mesh: &Triangulation) -> Option<MeshTopology> {
+    if mesh.triangles.is_empty() {
         return None;
     }
-    let mut edges = Vec::with_capacity(mesh.triangles.len().saturating_mul(3));
-    for triangle in &mesh.triangles {
-        for step in 0..3 {
-            let a = triangle[step];
-            let b = triangle[(step + 1) % 3];
-            let (low, high) = if a < b { (a, b) } else { (b, a) };
-            edges.push((u64::from(low) << 32) | u64::from(high));
+    let mut edges = Vec::with_capacity(mesh.triangles.len() * 3);
+    for (face, triangle) in mesh.triangles.iter().enumerate() {
+        for (a, b) in [
+            (triangle[0], triangle[1]),
+            (triangle[1], triangle[2]),
+            (triangle[2], triangle[0]),
+        ] {
+            if a == b {
+                return None;
+            }
+            let key = (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
+            edges.push((key, 2 * face + usize::from(a > b)));
         }
     }
     edges.sort_unstable();
-    let mut unique = 0_i64;
-    let mut index = 0;
-    while index < edges.len() {
-        let mut next = index + 1;
-        while next < edges.len() && edges[next] == edges[index] {
-            next += 1;
-        }
-        if next - index != 2 {
+    let mut parents: Vec<_> = (0..mesh.triangles.len()).collect();
+    let mut shells = parents.len();
+    let mut previous = None;
+    for pair in edges.chunks(2) {
+        let [(key, a), (next, b)] = pair else {
+            return None;
+        };
+        if key != next || previous == Some(*key) || (a ^ b) & 1 == 0 {
             return None;
         }
-        unique += 1;
-        index = next;
+        previous = Some(*key);
+        let left = root(&mut parents, a / 2);
+        let right = root(&mut parents, b / 2);
+        if left != right {
+            parents[left.max(right)] = left.min(right);
+            shells -= 1;
+        }
     }
-    Some(mesh.positions.len() as i64 - unique + mesh.triangles.len() as i64)
-}
-
-/// The genus of a large closed, edge-manifold mesh of any genus, or `None`
-/// when the mesh is below the size floor, open, or non-manifold. The floor
-/// is a parameter so the topology check can be tested on small fixtures.
-fn closed_dense_genus(mesh: &Triangulation, triangle_floor: usize) -> Option<i64> {
-    if mesh.triangles.len() < triangle_floor {
-        return None;
+    let mut vertex_shell = vec![usize::MAX; mesh.positions.len()];
+    for (face, triangle) in mesh.triangles.iter().enumerate() {
+        let shell = root(&mut parents, face);
+        for &index in triangle {
+            let seen = &mut vertex_shell[index as usize];
+            if *seen != usize::MAX && *seen != shell {
+                return None;
+            }
+            *seen = shell;
+        }
     }
-    let euler = closed_manifold_euler_characteristic(mesh)?;
-    (euler <= 2 && euler % 2 == 0).then(|| (2 - euler) / 2)
-}
-
-/// Decimate a dense mesh to the faceted-route target, returning the reduced
-/// mesh with its triangle count, measured error and target flag.
-fn decimate_for_facets(
-    mesh: &Triangulation,
-    tol: Tolerances,
-) -> Result<(Triangulation, usize, f64, bool), String> {
-    let simplified = simplify(mesh, Target::Triangles(SIMPLIFIED_TRIANGLES), tol)
-        .map_err(|error| error.to_string())?;
-    let count = simplified.mesh.triangles.len();
-    Ok((
-        simplified.mesh,
-        count,
-        simplified.error,
-        simplified.target_met,
-    ))
+    let vertices = vertex_shell
+        .iter()
+        .filter(|&&shell| shell != usize::MAX)
+        .count();
+    let euler = vertices as i64 - (edges.len() / 2) as i64 + mesh.triangles.len() as i64;
+    let twice_handles = 2 * shells as i64 - euler;
+    (twice_handles >= 0 && twice_handles % 2 == 0).then_some(MeshTopology {
+        shells,
+        handles: twice_handles / 2,
+    })
 }
 
 /// Convert a binary or ASCII STL to STEP.
@@ -293,46 +302,22 @@ fn convert_scaled_stl(
     let mut options = MeshSolidOptions::default();
     options.quantum = Some(quantum);
 
-    // A large closed mesh cannot go through general recognition in a
-    // browser session: on dense curved probes the primitive detectors alone
-    // took minutes each to reject, and recognition did not finish at all.
-    // Genus two or more also cannot be any single primitive, so those
-    // meshes decimate immediately. Genus zero or one meshes first get the
-    // sphere hint and the cheap exact detectors below, and only decimate
-    // when none of them match. The reduced mesh is built as facets and
-    // kept honest by judging it against the original, retained for that
-    // judge only.
-    let mut judge_mesh: Option<Triangulation> = None;
-    let mut decimation: Option<(usize, f64, bool)> = None;
-    let mut simplified_faceted = false;
-    let mut dense_closed_genus: Option<i64> = None;
-    if mesh.triangles.len() >= COMPLEX_MESH_TRIANGLES {
+    let judge_tolerance = 5e-4 * original_diagonal * 0.98;
+    let dense_topology = if original_triangles >= DENSE_TRIANGLES {
         progress("checking mesh complexity");
-        dense_closed_genus = closed_dense_genus(&mesh, COMPLEX_MESH_TRIANGLES);
-        if let Some(genus) = dense_closed_genus.filter(|genus| *genus >= 2) {
-            progress("simplifying dense mesh");
-            let stage = Instant::now();
-            let (reduced, count, error, target_met) =
-                decimate_for_facets(&mesh, tol).map_err(|error| {
-                    format!(
-                        "This mesh has {original_triangles} triangles with genus {genus}, \
-                         and it could not be simplified for browser conversion: {error}"
-                    )
-                })?;
-            timings.simplify_ms = elapsed_ms(stage);
-            decimation = Some((count, error, target_met));
-            judge_mesh = Some(mesh);
-            mesh = reduced;
-            simplified_faceted = true;
-        }
-    }
+        closed_topology(&mesh)
+    } else {
+        None
+    };
+    let try_exact =
+        dense_topology.is_none_or(|topology| topology.shells == 1 && topology.handles < 2);
     let mut repair_report: Option<repair::RepairReport> = None;
 
     // The browser's GPU preflight may have recognized a sphere. The engine
     // verifies the hint against the mesh before using it; a wrong hint just
     // falls through to normal reconstruction.
     let mut fast_path: Option<&'static str> = None;
-    let mut hinted = if simplified_faceted {
+    let mut hinted = if !try_exact {
         None
     } else if let Some(mut hint) = parse_sphere_hint(hint_json) {
         hint.center = hint.center.map(|coordinate| coordinate * mm_per_unit);
@@ -349,10 +334,10 @@ fn convert_scaled_stl(
         None
     };
 
-    if !simplified_faceted && hinted.is_none() {
+    if try_exact && hinted.is_none() {
         progress("checking primitives");
         let stage = Instant::now();
-        let found = if dense_closed_genus.is_some() {
+        let found = if dense_topology.is_some() {
             shapes::try_build_dense(&mesh, tol)
         } else {
             shapes::try_build(&mesh, tol)
@@ -364,29 +349,32 @@ fn convert_scaled_stl(
         }
     }
 
-    // A dense closed mesh that no cheap exact detector matched: decimate
-    // and build facets instead of paying for the expensive detectors and
-    // general recognition that do not finish in a browser session.
-    if !simplified_faceted && hinted.is_none() {
-        if let Some(genus) = dense_closed_genus {
-            progress("simplifying dense mesh");
-            let stage = Instant::now();
-            let (reduced, count, error, target_met) =
-                decimate_for_facets(&mesh, tol).map_err(|error| {
-                    format!(
-                        "This mesh has {original_triangles} triangles with genus {genus}, \
-                         and it could not be simplified for browser conversion: {error}"
-                    )
-                })?;
-            timings.simplify_ms = elapsed_ms(stage);
-            decimation = Some((count, error, target_met));
-            judge_mesh = Some(mesh);
-            mesh = reduced;
-            simplified_faceted = true;
+    // For browser-sized faceted STEP, bound the local collapse error first.
+    // A hard output ceiling prevents a detail-heavy scan from creating a
+    // second huge workload in STEP construction and independent read-back.
+    let mut judge_mesh = None;
+    let mut decimation = None;
+    let decimation_budget = judge_tolerance;
+    if let Some(topology) = dense_topology.filter(|_| hinted.is_none()) {
+        progress("simplifying dense mesh");
+        let stage = Instant::now();
+        let reduced = simplify(&mesh, Target::Error(decimation_budget), tol)
+            .map_err(|error| format!("Dense mesh simplification failed: {error}"))?;
+        let count = reduced.mesh.triangles.len();
+        if count > MAX_FACET_TRIANGLES {
+            return Err(format!(
+                "Preserving detail within {decimation_budget:.4} mm would leave {count} triangles.                  The faceted STEP limit is {MAX_FACET_TRIANGLES} triangles. Try a smaller section of the model."
+            ));
         }
+        if closed_topology(&reduced.mesh) != Some(topology) {
+            return Err("Simplification changed the number of shells or through-holes. No STEP was exported.".into());
+        }
+        timings.simplify_ms = elapsed_ms(stage);
+        decimation = Some((count, reduced.error, reduced.target_met));
+        judge_mesh = Some(mesh);
+        mesh = reduced.mesh;
     }
-
-    let judge_tolerance = 5e-4 * diagonal(judge_mesh.as_ref().unwrap_or(&mesh)) * 0.98;
+    let simplified_faceted = decimation.is_some();
     let mut method = "cad";
     let mut blend_verdict: Option<Verdict> = None;
     let mut blend_first_used = false;
@@ -679,6 +667,7 @@ fn convert_scaled_stl(
         "simplified": simplified_faceted,
         "simplified_triangles": decimation.map(|(triangles, _, _)| triangles),
         "decimation_error": decimation.map(|(_, error, _)| error),
+        "decimation_budget": simplified_faceted.then_some(decimation_budget),
         "decimation_target_met": decimation.map(|(_, _, met)| met),
         "repair": repair_report,
         "judge": verdict,
@@ -780,13 +769,9 @@ pub fn convert_with_progress_and_hint(
 /// Read input dimensions for the picker independently of WebGPU.
 #[wasm_bindgen]
 pub fn stl_dimensions(bytes: &[u8]) -> Result<Vec<f64>, JsValue> {
-    let mesh = stl::read(bytes, Tolerances::inches())
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    let spans = mesh_spans(&mesh);
-    if mesh.triangles.is_empty() || !spans.iter().all(|span| span.is_finite()) {
-        return Err(JsValue::from_str("The STL has no measurable dimensions."));
-    }
-    Ok(spans.to_vec())
+    stl_bounds::spans(bytes)
+        .map(|spans| spans.to_vec())
+        .map_err(JsValue::from_str)
 }
 
 /// Interpret source coordinates in the chosen units and write a millimetre STEP.
@@ -823,25 +808,57 @@ mod complexity_tests {
     }
 
     #[test]
-    fn euler_characteristic_matches_closed_fixtures() {
-        let box_mesh = fixture("output/playwright/box-primitive.stl");
-        assert_eq!(closed_manifold_euler_characteristic(&box_mesh), Some(2));
-        let torus_mesh = fixture("output/playwright/torus-2560.stl");
-        assert_eq!(closed_manifold_euler_characteristic(&torus_mesh), Some(0));
-        let plate_mesh = fixture("tests/models/cad_plate_holes.stl");
-        assert_eq!(closed_manifold_euler_characteristic(&plate_mesh), Some(-8));
-    }
+    fn closed_topology_counts_shells_and_handles() {
+        let mut box_mesh = fixture("output/playwright/box-primitive.stl");
+        assert_eq!(
+            closed_topology(&box_mesh),
+            Some(MeshTopology {
+                shells: 1,
+                handles: 0
+            })
+        );
+        let torus = fixture("output/playwright/torus-2560.stl");
+        assert_eq!(
+            closed_topology(&torus),
+            Some(MeshTopology {
+                shells: 1,
+                handles: 1
+            })
+        );
+        let plate = fixture("tests/models/cad_plate_holes.stl");
+        assert_eq!(
+            closed_topology(&plate),
+            Some(MeshTopology {
+                shells: 1,
+                handles: 5
+            })
+        );
+        let open = fixture("output/playwright/open.stl");
+        assert_eq!(closed_topology(&open), None);
 
-    #[test]
-    fn dense_genus_gate_covers_boxes_tori_and_rejects_open_meshes() {
-        let box_mesh = fixture("output/playwright/box-primitive.stl");
-        assert_eq!(closed_dense_genus(&box_mesh, 0), Some(0));
-        let torus_mesh = fixture("output/playwright/torus-2560.stl");
-        assert_eq!(closed_dense_genus(&torus_mesh, 0), Some(1));
-        let plate_mesh = fixture("tests/models/cad_plate_holes.stl");
-        assert_eq!(closed_dense_genus(&plate_mesh, 0), Some(5));
-        assert!(closed_dense_genus(&box_mesh, 1_000_000).is_none());
-        let open_mesh = fixture("output/playwright/open.stl");
-        assert!(closed_dense_genus(&open_mesh, 0).is_none());
+        let offset = box_mesh.positions.len() as u32;
+        box_mesh.positions.extend(
+            box_mesh
+                .positions
+                .clone()
+                .into_iter()
+                .map(|p| Point::new(p.x + 100.0, p.y, p.z)),
+        );
+        box_mesh.triangles.extend(
+            box_mesh
+                .triangles
+                .clone()
+                .into_iter()
+                .map(|face| face.map(|index| offset + index)),
+        );
+        assert_eq!(
+            closed_topology(&box_mesh),
+            Some(MeshTopology {
+                shells: 2,
+                handles: 0
+            })
+        );
+        box_mesh.triangles[0].swap(1, 2);
+        assert_eq!(closed_topology(&box_mesh), None);
     }
 }

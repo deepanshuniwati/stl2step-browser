@@ -122,7 +122,31 @@ signature. The wavy spends 20.6 s in `ogeom-recon`; `sweeps = false` is much
 faster but returns 12,288 faceted faces, so that is a kernel-side
 optimization, not an engine switch.
 
-### Dense genus-two fallback (`hop.stl`, retested 2026-12-12)
+### Dense fallback with an error budget
+
+Local Chrome check on 2026-12-12 using the release-profile build without
+post-link optimization. These are single runs, with other suites running on
+the same machine. Treat them as validation measurements.
+
+| Fixture | Browser time | Output |
+|---|---:|---|
+| Dense box, 1,000,000 triangles | 2.7 s | Six planar faces |
+| Dense cylinder, 546,000 triangles | 6.6 s | Three analytic faces |
+| Lumpy torus, 524,800 triangles | 56.6 s | Faceted solid with its center passage open |
+| Thin plate, 602,560 triangles | 285 s | Faceted solid with both 0.8 mm through-holes open |
+
+Open CASCADE imported the last three STEP downloads and confirmed the
+openings and adjacent material for both faceted models. The flat plate is
+a slow simplification case. The browser-deadline scan harness completed
+the 4,000-triangle noisy-sphere proxy in 7.1 s and reported 73.4 MiB of Wasm
+linear memory capacity. The 382k scan still needs a run.
+
+### Historical dense fallback at a fixed triangle count
+
+The following measurements used the original fixed 12,000-triangle target.
+The current branch uses an error budget and validates the output topology.
+
+#### Dense genus-two fallback (`hop.stl`, retested 2026-12-12)
 
 Re-running the browser conversion on 2026-12-12 reproduced the table below
 (75.6 s in the browser, byte-identical STEP to the native export).
@@ -145,7 +169,7 @@ The simplifier reports a 0.0397 mm worst error; the judge reports 100% within
 planar faces and one valid solid in OCP. The original mesh is kept only for
 the judge and is not exported.
 
-### Dense genus 0/1 meshes (measured 2026-12-12)
+#### Dense genus 0/1 meshes (measured 2026-12-12)
 
 Closed meshes at 500k+ triangles with genus 0 or 1 used to run every
 primitive detector and then general recognition. On generated probes with

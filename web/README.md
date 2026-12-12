@@ -67,12 +67,13 @@ measurements use millimeters. The result labels identify reconstructed solids,
 faceted output and warnings from the solid or fidelity checks.
 
 The picker accepts binary STL up to 60 MB (about 1.2 million triangles). A
-closed edge-manifold mesh at 500,000+ triangles is decimated to 12,000
-triangles, built as a faceted solid and judged against the original mesh:
-genus 2 or more decimates immediately, while genus 0 or 1 first tries the
-exact detectors whose cost stays flat at that size. The result is labelled
-as a faceted STEP and shows the measured decimation error. Single primitives
-and the 1M-triangle dense box keep their normal fast paths.
+closed edge-manifold mesh at 500,000+ triangles is classified by shell count
+and genus. Single shells with at most one handle try the fast exact detectors
+first. Faceting uses a collapse error budget and checks the reduced mesh's
+shell count and genus before STEP export. The result reports its actual
+triangle count, collapse error, and fidelity against the original. A mesh
+that still needs more than 48,000 triangles at that budget gets an explanation
+and can be retried with a smaller section.
 
 ## Test fixtures
 
@@ -105,7 +106,7 @@ npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-cad-comp
 | `browser-result-labels.js` | Faceted and warning states with controlled worker reports |
 | `browser-curved.js` | Bushing and rotated/translated variant, planar sample |
 | `browser-any.js` | Cone and torus must be analytic |
-| `browser-dense.js` | 1,000,000-triangle block, dense exact cylinder, dense genus-1 decimated torus |
+| `browser-dense.js` | 1,000,000-triangle block, dense exact cylinder, dense torus, thin plate with two through-holes |
 | `browser-repair.js` | Open, duplicate, degenerate, shattered, fin, T-junction and self-intersecting blocks |
 | `browser-gpu.js` | WebGPU preview and compute preflight |
 | `browser-gpu-sphere.js` | GPU preflight chooses the exact-sphere path |
@@ -120,10 +121,10 @@ npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-cad-comp
 | `browser-rust-recovery.js` | Timeout/cancel recovery and a dense block |
 | `browser-bracket.js` | The 44-face bracket blend-first regression case |
 
-CI also imports three browser-downloaded STEP files with Open CASCADE and
-checks solid validity, physical dimensions, volume and the hole plate's
-cylindrical surfaces. To repeat that check after running the browser flow and
-complex CAD suites, install the test-only package and run:
+CI imports six browser-downloaded STEP files with Open CASCADE. It checks solid
+validity, physical dimensions, volume, cylindrical surfaces and clear paths
+through the dense torus and thin plate. To repeat that check after running the
+browser flow, complex CAD and dense suites, install the test-only package and run:
 
 ```powershell
 python -m pip install cadquery-ocp-novtk==7.9.3.1.1
@@ -151,7 +152,7 @@ The current measurements are in
 - fast-profile rebuild **4.9 s**;
 - cam **4.9 s** native / **8.8 s** browser, 4 faces;
 - 1M dense block **0.94 s** native / **2.38 s** browser, 6 faces;
-- dense bracket `hop.stl` **48 s** native / **75 s** browser: 1.05M → 12k
+- historical fixed-count dense bracket `hop.stl` **48 s** native / **75 s** browser: 1.05M → 12k
   triangles, 11,689 faceted faces, judge pass, 20.9 MB STEP.
 
 The complex-CAD phase results and known limits are in

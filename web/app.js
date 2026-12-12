@@ -1,4 +1,4 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=42";
+import {setupGpuPreview} from "./gpu-preview.js?v=43";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -41,6 +41,7 @@ function clearDownload() {
   outputURL = undefined;
   download.removeAttribute("href");
   download.hidden = true;
+  window.meshMixLastResult = undefined;
 }
 
 function setStatus(message, failed = false) {
@@ -118,7 +119,10 @@ function judgeSummary(report) {
 function showRustResult(data) {
   const report = JSON.parse(data.report);
   const faceted = report.method === "faceted" || report.fallback === "faceted";
-  const warning = report.closed !== true || report.step_solids !== 1 || report.judge?.ok !== true;
+  const decimationWarning = report.decimation_target_met === false ||
+    (Number.isFinite(report.decimation_budget) && report.decimation_error > report.decimation_budget);
+  const warning = report.closed !== true || report.step_solids !== 1 ||
+    report.judge?.ok !== true || decimationWarning;
   const label = warning
     ? "STEP exported with warnings"
     : faceted ? "Faceted STEP" : "Reconstructed CAD solid";
@@ -135,6 +139,10 @@ function showRustResult(data) {
     !report.judge ? "The mesh fidelity check is unavailable." : "",
     faceted ? "The STEP uses planar facets." : "",
     simplifyNote,
+    Number.isFinite(report.decimation_budget)
+      ? "Collapse error budget: " + format.format(report.decimation_budget) + " mm."
+      : "",
+    decimationWarning ? "The simplification did not meet its error budget." : "",
   ].filter(Boolean).join(" ");
   const hintNote = report.fast_path
     ? (report.fast_path === "sphere"
@@ -147,7 +155,7 @@ function showRustResult(data) {
     (detail ? ` ${detail}` : "") + repairSummary(report) + judgeSummary(report), warning);
   status.prepend(resultLabel);
   offerDownload([data.step]);
-  window.meshMixLastResult = {mode: "rust", report, step: data.step};
+  window.meshMixLastResult = {mode: "rust", report, wasmMemoryBytes: data.wasmMemoryBytes};
 }
 
 function estimatedTriangles(bytes) {
@@ -173,7 +181,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=42");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=43");
   if (token !== runToken) throw new Error("Cancelled.");
   const engine = takeIdleEngine();
   rustEngine = engine;
@@ -246,7 +254,7 @@ async function inspectFile(file) {
   try {
     validateFile(file);
     const bytes = await file.arrayBuffer();
-    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=42");
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=43");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
     request.engine = engine;

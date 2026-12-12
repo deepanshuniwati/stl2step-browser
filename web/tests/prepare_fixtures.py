@@ -41,7 +41,7 @@ def build_dense_block(force: bool = False) -> Path:
 
 def build_dense_meshes(force: bool = False) -> list[Path]:
     out_dir = ROOT / "output" / "playwright"
-    targets = [out_dir / "lumpy-torus.stl", out_dir / "dense-cylinder.stl"]
+    targets = [out_dir / name for name in ("lumpy-torus.stl", "dense-cylinder.stl", "dense-thin-holes.stl")]
     if force or not all(target.is_file() for target in targets):
         out_dir.mkdir(parents=True, exist_ok=True)
         subprocess.run(

@@ -1,6 +1,6 @@
 """Generate dense known-answer meshes for the browser scale tests.
 
-Writes two binary STL files (pure Python, like make_dense_block.py):
+Writes three binary STL files (pure Python, like make_dense_block.py):
 
 - ``lumpy-torus.stl``: 524,800 triangles, genus 1, with a tube radius that
   varies along the ring, so no exact torus detector can match it. The
@@ -9,7 +9,9 @@ Writes two binary STL files (pure Python, like make_dense_block.py):
 - ``dense-cylinder.stl``: 546,000 triangles, genus 0, an exact cylinder.
   The engine must keep its exact cylinder fast path at this size.
 
-Both meshes are closed and edge-manifold by construction (shared grid
+- ``dense-thin-holes.stl``: a thin plate with two square through-holes.
+
+The meshes are closed and edge-manifold by construction (shared grid
 vertices); winding is flipped here if the signed volume comes out negative.
 """
 
@@ -129,11 +131,44 @@ def cylinder_triangles():
     return tris
 
 
+def thin_holes_triangles():
+    # A 40 x 24 x 2 mm plate with 0.8 mm holes centred at (10.4, 12.4)
+    # and (30.4, 12.4). Use the same vertices on each side of every seam.
+    nx, ny, height = 500, 300, 2.0
+    tris = array("d")
+
+    def material(i, j):
+        hole = (125 <= i < 135 or 375 <= i < 385) and 150 <= j < 160
+        return 0 <= i < nx and 0 <= j < ny and not hole
+
+    def quad(a, b, c, d):
+        for point in (a, b, c, a, c, d):
+            tris.extend(point)
+
+    for i in range(nx):
+        for j in range(ny):
+            if not material(i, j):
+                continue
+            x0, x1 = i * 0.08, (i + 1) * 0.08
+            y0, y1 = j * 0.08, (j + 1) * 0.08
+            corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            top = [(*xy, height) for xy in corners]
+            bottom = [(*xy, 0.0) for xy in corners]
+            quad(*top)
+            quad(*reversed(bottom))
+            for edge, (di, dj) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
+                if not material(i + di, j + dj):
+                    end = (edge + 1) % 4
+                    quad(bottom[edge], bottom[end], top[end], top[edge])
+    return tris
+
+
 def main():
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/playwright")
     out_dir.mkdir(parents=True, exist_ok=True)
     write_stl(out_dir / "lumpy-torus.stl", torus_triangles())
     write_stl(out_dir / "dense-cylinder.stl", cylinder_triangles())
+    write_stl(out_dir / "dense-thin-holes.stl", thin_holes_triangles())
 
 
 if __name__ == "__main__":
