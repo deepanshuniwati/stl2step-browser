@@ -1,4 +1,4 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=37";
+import {setupGpuPreview} from "./gpu-preview.js?v=41";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -61,6 +61,8 @@ function dimensions(spans) {
 
 function faceSummary(report) {
   const faces = report.faces ?? 0;
+  const faceted = report.method === "faceted" || report.fallback === "faceted";
+  if (faceted) return `${faces} faceted ${faces === 1 ? "face" : "faces"}`;
   if (faces === 6 && report.planes === 6 && !report.curved_faces) return "six planar faces";
   const parts = [];
   const add = (count, singular, plural) => {
@@ -120,11 +122,19 @@ function showRustResult(data) {
   const label = warning
     ? "STEP exported with warnings"
     : faceted ? "Faceted STEP" : "Reconstructed CAD solid";
+  const simplifyNote = report.simplified && report.simplified_triangles
+    ? ` The ${format.format(report.triangles ?? 0)}-triangle mesh was simplified to ` +
+      `${format.format(report.simplified_triangles)} triangles before faceting` +
+      (Number.isFinite(report.decimation_error)
+        ? `; the measured decimation error is ${format.format(report.decimation_error)} mm.`
+        : ".")
+    : "";
   const detail = [
     report.closed !== true ? "The reconstructed shell may be open." : "",
     report.step_solids !== 1 ? "The STEP does not contain exactly one solid." : "",
     !report.judge ? "The mesh fidelity check is unavailable." : "",
     faceted ? "The STEP uses planar facets." : "",
+    simplifyNote,
   ].filter(Boolean).join(" ");
   const hintNote = report.fast_path
     ? (report.fast_path === "sphere"
@@ -163,7 +173,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=37");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=41");
   if (token !== runToken) throw new Error("Cancelled.");
   const engine = takeIdleEngine();
   rustEngine = engine;
@@ -236,7 +246,7 @@ async function inspectFile(file) {
   try {
     validateFile(file);
     const bytes = await file.arrayBuffer();
-    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=37");
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=41");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
     request.engine = engine;

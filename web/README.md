@@ -19,7 +19,7 @@ Requirements:
 - `wasm-bindgen-cli` 0.2.130 (matching `rust/mesh-mix-engine/Cargo.lock`);
 - Node.js 22/npm for the pinned test tools and optional `wasm-opt`;
 - optional: `wasm-opt` from binaryen, which shrinks the release Wasm from
-  about 10.9 MB (names stripped) to about 9.74 MB.
+  about 10.9 MB (names stripped) to about 9.83 MB.
 
 ```powershell
 python web/setup_wasm.py                 # browser target + wasm-bindgen
@@ -59,7 +59,7 @@ only serves application and Wasm files with GET requests. `web/serve.py`
 serves `mesh_mix_engine_bg.wasm.gz` with `Content-Encoding: gzip` when the
 browser accepts it and revalidates the Wasm on each load. A production static
 host should enable gzip or brotli for `.wasm`; the uncompressed file is about
-9.74 MB, the gzip copy about 3.65 MB.
+9.83 MB, the gzip copy about 3.68 MB.
 
 STL coordinates have no built-in unit. Choose millimeters, centimeters or inches
 and check the input dimensions before converting. STEP files and result
@@ -67,10 +67,11 @@ measurements use millimeters. The result labels identify reconstructed solids,
 faceted output and warnings from the solid or fidelity checks.
 
 The picker accepts binary STL up to 60 MB (about 1.2 million triangles). Before
-recognition, a closed edge-manifold mesh at 500,000+ triangles is checked for
-topology. Genus 2 or more is refused with a clear message because the general
-recognizer is far too slow in the browser at that size. Boxes, cylinders,
-cones, tori and the 1M-triangle dense box still take their normal fast paths.
+recognition, a closed edge-manifold mesh at 500,000+ triangles with genus 2 or
+more is decimated to 12,000 triangles, built as a faceted solid and judged
+against the original mesh. The result is labelled as a faceted STEP and shows
+the measured decimation error. Single primitives and the 1M-triangle dense box
+keep their normal fast paths.
 
 ## Test fixtures
 
@@ -142,11 +143,13 @@ and runs the core browser tests. It deploys the app to GitHub Pages from
 The current measurements are in
 [`PERF.md`](../rust/mesh-mix-engine/PERF.md):
 
-- engine Wasm **9.74 MB** raw / **3.65 MB gzip** (SIMD128); GPU preview **0.23 MB**;
+- engine Wasm **9.83 MB** raw / **3.68 MB gzip** (SIMD128); GPU preview **0.23 MB**;
 - incremental library build **14 s** (was 110 s with native bins);
 - fast-profile rebuild **4.9 s**;
 - cam **4.9 s** native / **8.8 s** browser, 4 faces;
-- 1M dense block **0.94 s** native / **2.38 s** browser, 6 faces.
+- 1M dense block **0.94 s** native / **2.38 s** browser, 6 faces;
+- dense bracket `hop.stl` **48 s** native / **75 s** browser: 1.05M → 12k
+  triangles, 11,689 faceted faces, judge pass, 20.9 MB STEP.
 
 The complex-CAD phase results and known limits are in
 [`PHASE4.md`](../rust/mesh-mix-engine/PHASE4.md) and

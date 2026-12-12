@@ -18,9 +18,10 @@ plumbing.
 - Shipped the first M4 gate: `shapes/blend.rs::first_gate` runs the verified
   blend candidate before general recognition for a measured bracket-like
   mesh. Bracket: **55.4 s → 14.4–14.8 s**, 44 faces, judge passing.
-- Shipped the complexity guard: closed genus ≥2 meshes at 500,000+ triangles
-  stop before recognition. A 1.05M-triangle coil test now returns a clear
-  message in about 3 s instead of running into the browser timeout.
+- Shipped the dense-mesh fallback: a closed genus ≥2 mesh at 500,000+
+  triangles is decimated to 12,000 triangles, built as a faceted solid, and
+  judged against the original. A 1.05M-triangle bracket converts to an
+  11,689-face STEP in about 75 s in the browser with a passing judge.
 - Current tests: **94 Rust tests**, **18/18 browser**, **9/9 complex CAD**.
 - Still missing: the owner's full 382k-triangle scan and internal
   `ogeom-recon` stage counters.
@@ -267,7 +268,9 @@ For every milestone:
   face structure;
 - no broad crate or repository rename as part of Phase 5;
 - no hidden fallback that silently returns a faceted result when an analytic
-  result was expected; the report must say which path ran.
+  result was expected; the report must say which path ran. The dense-mesh
+  fallback reports `method: "faceted"`, `simplified: true`, the reduced
+  triangle count and the measured decimation error.
 
 ## Open questions for the owner
 

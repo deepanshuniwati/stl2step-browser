@@ -25,7 +25,7 @@ use ogeom::doc::Document;
 use ogeom::geom::SurfaceGeometry;
 use ogeom::io::stl;
 use ogeom::math::{Direction, Frame, Point};
-use ogeom::mesh::Deflection;
+use ogeom::mesh::{Deflection, Target, simplify};
 use ogeom::topo::{ShapeType, Triangulation, explore_unique};
 use wasm_bindgen::prelude::*;
 use web_time::Instant;
@@ -33,6 +33,7 @@ use web_time::Instant;
 #[derive(Default)]
 struct Timings {
     read_ms: f64,
+    simplify_ms: f64,
     recognize_ms: f64,
     repair_ms: f64,
     volume_ms: f64,
@@ -149,11 +150,16 @@ fn diagonal(mesh: &Triangulation) -> f64 {
         .sqrt()
 }
 
-/// A closed mesh this large with genus two or more is refused before
+/// A closed mesh this large with genus two or more is decimated before
 /// recognition. The general path takes minutes in native code and far longer
 /// in the browser's Wasm build, while every single-primitive fast path is
 /// genus zero or one.
 const COMPLEX_MESH_TRIANGLES: usize = 500_000;
+
+/// How many triangles the dense-mesh route keeps. The existing bracket family
+/// is about 12k triangles; the decimated mesh is built as facets and judged
+/// against the original, so detail lost here is still caught by that judge.
+const SIMPLIFIED_TRIANGLES: usize = 12_000;
 
 /// The Euler characteristic of a closed, edge-manifold triangle mesh.
 ///
@@ -189,24 +195,15 @@ fn closed_manifold_euler_characteristic(mesh: &Triangulation) -> Option<i64> {
     Some(mesh.positions.len() as i64 - unique + mesh.triangles.len() as i64)
 }
 
-/// The refusal for a mesh too large and topologically complex for the browser
-/// path, or `None` when the mesh may proceed. `triangle_floor` is a parameter
-/// so the topology check can be tested on the small tracked fixtures.
-fn complex_mesh_error(mesh: &Triangulation, triangle_floor: usize) -> Option<String> {
+/// The genus of a large closed, edge-manifold mesh, or `None` when the mesh is
+/// below the size floor, open, non-manifold, or genus zero or one. The floor
+/// is a parameter so the topology check can be tested on small fixtures.
+fn complex_mesh_genus(mesh: &Triangulation, triangle_floor: usize) -> Option<i64> {
     if mesh.triangles.len() < triangle_floor {
         return None;
     }
     let euler = closed_manifold_euler_characteristic(mesh)?;
-    if euler >= 0 {
-        return None;
-    }
-    let genus = (3 - euler) / 2;
-    Some(format!(
-        "This mesh is too complex for browser conversion: {} triangles with genus {}. \
-         Reduce the triangle count or export a simpler CAD model.",
-        mesh.triangles.len(),
-        genus
-    ))
+    (euler < 0).then(|| (3 - euler) / 2)
 }
 
 /// Convert a binary or ASCII STL to STEP.
@@ -264,15 +261,7 @@ fn convert_scaled_stl(
             );
         }
     }
-    if mesh.triangles.len() >= COMPLEX_MESH_TRIANGLES {
-        progress("checking mesh complexity");
-        if let Some(message) = complex_mesh_error(&mesh, COMPLEX_MESH_TRIANGLES) {
-            return Err(message);
-        }
-    }
     let quantum = stl_mesh.quantum * mm_per_unit;
-    let mut options = MeshSolidOptions::default();
-    options.quantum = Some(quantum);
     let original_diagonal = diagonal(&mesh);
     let original_triangles = mesh.triangles.len();
     // The encoding quantum says how far a writer could have moved a vertex,
@@ -283,13 +272,48 @@ fn convert_scaled_stl(
         .min(original_diagonal * 1e-4)
         .max(original_diagonal * 1e-6)
         .max(1e-9);
+    let mut options = MeshSolidOptions::default();
+    options.quantum = Some(quantum);
+
+    // A large closed mesh with genus two or more cannot be any single
+    // primitive, and its general recognition is far outside a browser
+    // session. Decimate it, build the reduced mesh as facets, and keep the
+    // original for the judge so lost detail is still measured.
+    let mut judge_mesh: Option<Triangulation> = None;
+    let mut decimation: Option<(usize, f64, bool)> = None;
+    let mut simplified_faceted = false;
+    if mesh.triangles.len() >= COMPLEX_MESH_TRIANGLES {
+        progress("checking mesh complexity");
+        if let Some(genus) = complex_mesh_genus(&mesh, COMPLEX_MESH_TRIANGLES) {
+            progress("simplifying dense mesh");
+            let stage = Instant::now();
+            let simplified = simplify(&mesh, Target::Triangles(SIMPLIFIED_TRIANGLES), tol)
+                .map_err(|error| {
+                    format!(
+                        "This mesh has {original_triangles} triangles with genus {genus}, \
+                         and it could not be simplified for browser conversion: {error}"
+                    )
+                })?;
+            timings.simplify_ms = elapsed_ms(stage);
+            decimation = Some((
+                simplified.mesh.triangles.len(),
+                simplified.error,
+                simplified.target_met,
+            ));
+            judge_mesh = Some(mesh);
+            mesh = simplified.mesh;
+            simplified_faceted = true;
+        }
+    }
     let mut repair_report: Option<repair::RepairReport> = None;
 
     // The browser's GPU preflight may have recognized a sphere. The engine
     // verifies the hint against the mesh before using it; a wrong hint just
     // falls through to normal reconstruction.
     let mut fast_path: Option<&'static str> = None;
-    let mut hinted = if let Some(mut hint) = parse_sphere_hint(hint_json) {
+    let mut hinted = if simplified_faceted {
+        None
+    } else if let Some(mut hint) = parse_sphere_hint(hint_json) {
         hint.center = hint.center.map(|coordinate| coordinate * mm_per_unit);
         hint.radius *= mm_per_unit;
         progress("checking shape hint");
@@ -304,7 +328,7 @@ fn convert_scaled_stl(
         None
     };
 
-    if hinted.is_none() {
+    if !simplified_faceted && hinted.is_none() {
         progress("checking primitives");
         let stage = Instant::now();
         if let Some((kind, document, out)) = shapes::try_build(&mesh, tol) {
@@ -314,14 +338,19 @@ fn convert_scaled_stl(
         }
     }
 
-    let judge_tolerance = 5e-4 * diagonal(&mesh) * 0.98;
+    let judge_tolerance = 5e-4 * diagonal(judge_mesh.as_ref().unwrap_or(&mesh)) * 0.98;
     let mut method = "cad";
     let mut blend_verdict: Option<Verdict> = None;
     let mut blend_first_used = false;
+    let mut fallback: Option<&'static str> = if simplified_faceted {
+        Some("faceted")
+    } else {
+        None
+    };
     // The measured bracket-like gate lets the blend candidate run before the
     // expensive general recognition. The candidate still has to pass the same
     // judge and stay at or below 100 faces; otherwise the ordinary path runs.
-    if hinted.is_none() && shapes::blend::first_gate(&mesh) {
+    if !simplified_faceted && hinted.is_none() && shapes::blend::first_gate(&mesh) {
         progress("trying blend patches first");
         let blend_start = Instant::now();
         if let Some((blend_document, blend_solid)) =
@@ -353,7 +382,19 @@ fn convert_scaled_stl(
 
     // Fast path first. Only a shape that is open or cannot be recognised is
     // handed to the repair pipeline.
-    let (mut document, mut out) = if let Some(pair) = hinted {
+    let (mut document, mut out) = if simplified_faceted {
+        progress("building faceted result");
+        let mut faceted = options;
+        faceted.recognize = false;
+        faceted.sweeps = false;
+        faceted.patches = false;
+        faceted.weld = Some(weld);
+        let stage = Instant::now();
+        let pair = build_document(&mesh, &faceted, tol)?;
+        timings.fallback_ms = elapsed_ms(stage);
+        method = "faceted";
+        pair
+    } else if let Some(pair) = hinted {
         pair
     } else {
         progress("recognising surfaces");
@@ -401,7 +442,9 @@ fn convert_scaled_stl(
 
     progress("checking result against the mesh");
     let judge_start = Instant::now();
-    let dense_box = !blend_first_used && out.report.faces == 6 && box_like(&mesh, judge_tolerance);
+    let judge_target = judge_mesh.as_ref().unwrap_or(&mesh);
+    let dense_box =
+        !blend_first_used && out.report.faces == 6 && box_like(judge_target, judge_tolerance);
     let judge_options = JudgeOptions {
         clean: dense_box,
         points: dense_box.then_some(30_000),
@@ -415,7 +458,7 @@ fn convert_scaled_stl(
         judge(
             &document,
             &out.shape,
-            &mesh,
+            judge_target,
             judge_tolerance,
             weld,
             judge_options,
@@ -424,12 +467,16 @@ fn convert_scaled_stl(
     if !blend_first_used {
         timings.judge_ms = elapsed_ms(judge_start);
     }
-    let mut fallback = None;
     // A fillet network can leave hundreds of small planar strips. Try the
     // public region-union + patch candidate when the ordinary result is
     // face-heavy; the candidate must pass the same judge and a close volume
     // check before it replaces anything.
-    if !blend_first_used && verdict.fit_ok && out.report.faces > 100 && out.report.faces <= 1_500 {
+    if !simplified_faceted
+        && !blend_first_used
+        && verdict.fit_ok
+        && out.report.faces > 100
+        && out.report.faces <= 1_500
+    {
         progress("trying blend patches");
         let blend_start = Instant::now();
         if let Some((blend_document, blend_solid)) =
@@ -438,7 +485,7 @@ fn convert_scaled_stl(
             let blend_verdict = judge(
                 &blend_document,
                 &blend_solid.shape,
-                &mesh,
+                judge_target,
                 judge_tolerance,
                 weld,
                 judge_options,
@@ -456,7 +503,7 @@ fn convert_scaled_stl(
         }
         timings.blend_ms += elapsed_ms(blend_start);
     }
-    if !verdict.fit_ok {
+    if !simplified_faceted && !verdict.fit_ok {
         // The CAD result did not follow the mesh. Try the exact faceted
         // build before saving it; this is the native engine's other method
         // for a part whose surfaces could not be recognised. It has many
@@ -471,7 +518,7 @@ fn convert_scaled_stl(
             let second = judge(
                 &faceted_document,
                 &faceted_solid.shape,
-                &mesh,
+                judge_target,
                 judge_tolerance,
                 weld,
                 judge_options,
@@ -581,6 +628,10 @@ fn convert_scaled_stl(
     let report = serde_json::json!({
         "triangles": original_triangles,
         "repaired_triangles": mesh.triangles.len(),
+        "simplified": simplified_faceted,
+        "simplified_triangles": decimation.map(|(triangles, _, _)| triangles),
+        "decimation_error": decimation.map(|(_, error, _)| error),
+        "decimation_target_met": decimation.map(|(_, _, met)| met),
         "repair": repair_report,
         "judge": verdict,
         "method": method,
@@ -612,6 +663,7 @@ fn convert_scaled_stl(
         "step_faces": read.faces.len(),
         "timings": {
             "read_ms": timings.read_ms,
+            "simplify_ms": timings.simplify_ms,
             "recognize_ms": timings.recognize_ms,
             "repair_ms": timings.repair_ms,
             "volume_ms": timings.volume_ms,
@@ -733,14 +785,17 @@ mod complexity_tests {
     }
 
     #[test]
-    fn complex_guard_refuses_high_genus_but_not_boxes_or_tori() {
+    fn complex_genus_gate_finds_high_genus_but_not_boxes_or_tori() {
         let plate_mesh = fixture("tests/models/cad_plate_holes.stl");
-        let message = complex_mesh_error(&plate_mesh, 0).expect("genus 5 is refused");
-        assert!(message.contains("genus 5"), "{message}");
+        assert_eq!(
+            complex_mesh_genus(&plate_mesh, 0),
+            Some(5),
+            "the five-hole plate has genus 5"
+        );
         let box_mesh = fixture("output/playwright/box-primitive.stl");
-        assert!(complex_mesh_error(&box_mesh, 0).is_none());
+        assert!(complex_mesh_genus(&box_mesh, 0).is_none());
         let torus_mesh = fixture("output/playwright/torus-2560.stl");
-        assert!(complex_mesh_error(&torus_mesh, 0).is_none());
-        assert!(complex_mesh_error(&plate_mesh, 1_000_000).is_none());
+        assert!(complex_mesh_genus(&torus_mesh, 0).is_none());
+        assert!(complex_mesh_genus(&plate_mesh, 1_000_000).is_none());
     }
 }

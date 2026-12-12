@@ -4,6 +4,18 @@ async (page) => {
   const download = page.getByRole("link", {name: "Download STEP"});
   const cases = [
     {method: "faceted", fallback: "faceted", ok: true, label: "Faceted STEP", warning: false},
+    {
+      method: "faceted",
+      fallback: "faceted",
+      ok: true,
+      simplified: true,
+      triangles: 1046556,
+      simplified_triangles: 12000,
+      decimation_error: 0.0397,
+      label: "Faceted STEP",
+      warning: false,
+      simplifiedNote: true,
+    },
     {method: "cad", ok: false, label: "STEP exported with warnings", warning: true},
     {method: "faceted", fallback: "faceted", ok: false, label: "STEP exported with warnings", warning: true},
   ];
@@ -39,6 +51,9 @@ async (page) => {
       }
       if (item.method === "faceted" && !(await status.innerText()).includes("uses planar facets")) {
         throw new Error("Faceted result did not describe its geometry");
+      }
+      if (item.simplifiedNote && !(await status.innerText()).includes("simplified to 12,000 triangles")) {
+        throw new Error("Simplified faceted result did not describe the decimation");
       }
     } finally {
       await page.unroute("**/rust-worker.js?*", serveReport);

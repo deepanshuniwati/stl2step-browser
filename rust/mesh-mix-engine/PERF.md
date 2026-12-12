@@ -28,8 +28,8 @@ codegen unit.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **9,740,302 B** (−22.5%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,649,095 B** (−7.8%) |
+| Engine Wasm | 12,565,851 B | **9,824,643 B** (−21.8%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,683,506 B** (−6.9%) |
 | GPU preview Wasm | 427,252 B | **232,700 B** |
 | GPU preview, gzip | — | **97,157 B** |
 
@@ -54,7 +54,7 @@ fallback (no binaryen) leaves the engine at about 10.9 MB.
 Gzip dominates the transfer result: stripping names saves a lot of raw bytes
 but compresses away to about 0.19 MB over the wire. If a host serves the Wasm
 raw, `wasm-opt` saves the full 2.47 MB; if it serves gzip/brotli, the larger
-win is enabling compression at all (12.6 MB → 3.65 MB).
+win is enabling compression at all (12.6 MB → 3.68 MB).
 
 `web/build_rust.py` writes `.wasm.gz` and, when Python's `brotli` module is
 present, `.wasm.br`. `web/serve.py` chooses `.br`/`.gz` from
@@ -119,6 +119,26 @@ triangle-count/fill proxy and should be refined with a dihedral/small-strip
 signature. The wavy spends 20.6 s in `ogeom-recon`; `sweeps = false` is much
 faster but returns 12,288 faceted faces, so that is a kernel-side
 optimization, not an engine switch.
+
+### Dense genus-two fallback (`hop.stl`)
+
+A closed genus-two bracket with 1,046,556 triangles is decimated to 12,000
+triangles, built as facets and judged against the original mesh:
+
+| Stage | Native | Browser |
+|---|---:|---:|
+| STL read/weld | 0.49 s | 0.81 s |
+| Simplify 1,046,556 → 12,000 | 41.5 s | 58.3 s |
+| Faceted build (11,689 faces) | 0.12 s | 0.28 s |
+| Volume | 0.33 s | 4.27 s |
+| Judge against the original 1M mesh | 4.17 s | 7.46 s |
+| STEP write + read-back | 0.94 s | 0.98 s |
+| **Total** | **48.0 s** | **74.6 s** |
+
+The simplifier reports a 0.0397 mm worst error; the judge reports 100% within
+2 × tolerance and a largest gap of 0.081 mm. The STEP is 20.9 MB with 11,689
+planar faces and one valid solid in OCP. The original mesh is kept only for
+the judge and is not exported.
 
 ## What was not changed
 
