@@ -61,7 +61,7 @@ Generate the primitive fixtures (the script writes `output/playwright` in the
 checkout it is run from, which is gitignored):
 
 ```powershell
-C:\Users\deepa\CC\mex-mix-web\web\runtime\native\Scripts\python.exe web/tests/make_primitives.py
+python web/tests/prepare_fixtures.py
 ```
 
 `cylinder-primitive.stl` has 256 triangles and `torus-primitive.stl` 4096.
@@ -72,7 +72,7 @@ Profile a fixture:
 
 ```powershell
 .\rust\mesh-mix-engine\target\release\profile.exe --repeat 3 `
-  C:\Users\deepa\CC\mex-mix-web\output\playwright\cylinder-primitive.stl
+  output\playwright\cylinder-primitive.stl
 ```
 
 For the 327,680-triangle sphere, only the read, the region split and the
@@ -80,7 +80,7 @@ default recognition are run:
 
 ```powershell
 .\rust\mesh-mix-engine\target\release\profile.exe --only regions,default `
-  C:\Users\deepa\CC\mex-mix-web\output\playwright\sphere-327680.stl
+  output\playwright\sphere-327680.stl
 ```
 
 Add `--threads 12` to either command to profile the native parallel kernel
@@ -89,7 +89,7 @@ instead of the browser's single worker.
 The measured runs behind the tables:
 
 ```powershell
-$FIX = 'C:\Users\deepa\CC\mex-mix-web\output\playwright'
+$FIX = 'output\playwright'
 .\rust\mesh-mix-engine\target\release\profile.exe --repeat 3 "$FIX\cylinder-primitive.stl"
 .\rust\mesh-mix-engine\target\release\profile.exe --repeat 3 "$FIX\torus-primitive.stl"
 .\rust\mesh-mix-engine\target\release\profile.exe --repeat 2 --only regions,default "$FIX\wavy.stl"

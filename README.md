@@ -128,7 +128,7 @@ numbers are in the phase tables above.
 |---|---|
 | Rust unit/integration tests | **94 passed** |
 | Complex browser suite | **9/9 models pass** |
-| Dense-mesh fallback (`hop.stl`, 1,046,556 triangles) | **11,689-face faceted STEP, judge pass** |
+| Dense-mesh fallback (`hop.stl`, 1,046,556 triangles) | **11,689-face faceted STEP, judge pass** (48–50 s native · ~75 s browser; retested 2026-12-12 with a byte-identical STEP) |
 | Full browser suite, documented static server | **18/18 pass** |
 | Independent STEP import (OCP 7.9, CI only) | **pass** |
 | Browser server (`web/serve.py`) | **pass** |

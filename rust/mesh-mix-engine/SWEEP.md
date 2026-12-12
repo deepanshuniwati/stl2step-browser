@@ -150,12 +150,12 @@ Probe commands:
 .\rust\mesh-mix-engine\target\release\sweep_probe.exe cyl-wedge
 .\rust\mesh-mix-engine\target\release\sweep_probe.exe tube-sub
 .\rust\mesh-mix-engine\target\release\sweep_probe.exe tube-full
-.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-assemble C:\Users\deepa\CC\mex-mix-web\tests\models\cad_cam_fillet.stl
-.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-loft   C:\Users\deepa\CC\mex-mix-web\tests\models\cad_cam_fillet.stl
-.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-split  C:\Users\deepa\CC\mex-mix-web\tests\models\cad_cam_fillet.stl
-.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-faces  C:\Users\deepa\CC\mex-mix-web\tests\models\cad_cam_fillet.stl
-.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-sheet  C:\Users\deepa\CC\mex-mix-web\tests\models\cad_cam_fillet.stl
-.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-wedge  C:\Users\deepa\CC\mex-mix-web\tests\models\cad_cam_fillet.stl
+.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-assemble tests\models\cad_cam_fillet.stl
+.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-loft   tests\models\cad_cam_fillet.stl
+.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-split  tests\models\cad_cam_fillet.stl
+.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-faces  tests\models\cad_cam_fillet.stl
+.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-sheet  tests\models\cad_cam_fillet.stl
+.\rust\mesh-mix-engine\target\release\sweep_probe.exe cam-wedge  tests\models\cad_cam_fillet.stl
 ```
 
 ### Controls

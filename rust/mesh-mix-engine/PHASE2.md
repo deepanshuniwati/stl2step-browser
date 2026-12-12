@@ -40,7 +40,7 @@ All commands were run from the worktree root on Windows, with
 ```powershell
 cargo build --release --manifest-path rust/mesh-mix-engine/Cargo.toml
 
-$FIX = 'C:\Users\deepa\CC\mex-mix-web\output\playwright'
+$FIX = 'output\playwright'
 $PROXY = '.\rust\mesh-mix-engine\target\release\proxy.exe'
 
 # wavy: full, then the triangle targets in a second process

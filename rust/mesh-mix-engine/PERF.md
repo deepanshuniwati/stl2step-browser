@@ -120,7 +120,10 @@ signature. The wavy spends 20.6 s in `ogeom-recon`; `sweeps = false` is much
 faster but returns 12,288 faceted faces, so that is a kernel-side
 optimization, not an engine switch.
 
-### Dense genus-two fallback (`hop.stl`)
+### Dense genus-two fallback (`hop.stl`, retested 2026-12-12)
+
+Re-running the browser conversion on 2026-12-12 reproduced the table below
+(75.6 s in the browser, byte-identical STEP to the native export).
 
 A closed genus-two bracket with 1,046,556 triangles is decimated to 12,000
 triangles, built as facets and judged against the original mesh:
@@ -152,10 +155,13 @@ the judge and is not exported.
 
 ## Next candidates
 
-1. Try the blend candidate before general recognition for fillet-network
-   meshes, with a cheap gate and the full parity suite.
-2. Optimize `ogeom-recon` region finding/freeform fitting for the wavy case;
+1. Optimize `ogeom-recon` region finding/freeform fitting for the wavy case;
    this is the largest remaining kernel cost.
+2. Measure the real 382k scan and dense closed genus 0/1 meshes at 500k+
+   triangles that are not single primitives. Today only genus ≥ 2 takes the
+   judged decimation route, so those meshes still run every primitive
+   detector and then general recognition; decide from timings whether the
+   faceted route should cover them.
 3. Profile the bevel loft/bore build and try fewer than nine profile
    segments if the volume rule and judges still pass.
 4. SIMD128 is shipped (see the size table above). Next: measure relaxed-SIMD
@@ -163,3 +169,7 @@ the judge and is not exported.
 5. Consider a lazily loaded general-recognition module if initial download
    matters more than total size; the fast paths and the general path can be
    split.
+
+The blend-first gate that used to head this list shipped in Phase 5 M4
+(bracket 55–59 s → 14–15 s, same 44 faces and judge); the remaining gate work
+is replacing its triangle/fill proxy with a dihedral/small-strip signature.

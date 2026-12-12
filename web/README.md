@@ -135,8 +135,10 @@ Phase 5 baseline harness; it is not part of the acceptance loop. WebGPU tests
 need a browser/GPU that supports WebGPU; the fallback test does not.
 
 The GitHub workflow runs the Rust tests, builds the Wasm, prepares fixtures
-and runs the core browser tests. It deploys the app to GitHub Pages from
-`main`; use a manual workflow run on `main` to redeploy.
+and runs the core browser tests. On a public `main` branch it also deploys
+the app to GitHub Pages; on the current private repository the deploy job is
+skipped on push (Pages needs a public repository or a paid plan), and a
+manual workflow run on `main` is the redeploy path once Pages is enabled.
 
 ## Performance
 

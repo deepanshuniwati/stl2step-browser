@@ -19,5 +19,30 @@ node_modules/
 /web/rust-engine/
 /web/gpu-engine/
 
-# OS files
+# OS and editor files
 .DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*~
+
+# Local secrets and environment (never commit credentials)
+.env
+.env.*
+*.pem
+*.key
+
+# Logs from local servers and test runs
+*.log
+
+# Owner models and conversion results dropped at the repository root.
+# Tracked test fixtures under web/tests/fixtures/ are unaffected.
+/*.stl
+/*.step
+/*.stp
+/*.3mf
+
+# Browser tooling state
+.playwright/

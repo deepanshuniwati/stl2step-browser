@@ -2,7 +2,7 @@ name: Browser build
 
 on:
   push:
-    branches: ["main", "web/wasm-mvp"]
+    branches: ["main"]
   pull_request:
   workflow_dispatch:
 

@@ -67,7 +67,7 @@ STL's own signed volume.
 Build the release binaries and run the Rust tests (from the worktree root):
 
 ```powershell
-$env:PATH = "C:\Users\deepa\.cargo\bin;$env:PATH"
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 cargo build --release --bins --manifest-path rust/mesh-mix-engine/Cargo.toml
 cargo test --release --manifest-path rust/mesh-mix-engine/Cargo.toml
 ```
