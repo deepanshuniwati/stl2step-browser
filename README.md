@@ -12,7 +12,7 @@
 <p align="center">
   <code>Phase 0–4 ✅</code> · <code>Optimization ✅</code> ·
   <code>94 Rust tests</code> · <code>9/9 complex CAD</code> ·
-  <code>18/18 browser suites</code>
+  <code>19/19 browser suites</code>
 </p>
 
 > This repository ships the **browser** converter only. The native Python/OCP
@@ -122,8 +122,8 @@ numbers are in the phase tables above.
 
 | | |
 |:--:|:--:|
-| <img src="docs/images/browser-gpu-preview.png" alt="Browser GPU preview" width="100%"> | <img src="docs/images/browser-gpu-preview-block.png" alt="Browser GPU preview of a block" width="100%"> |
-| **GPU preview** — WebGPU canvas rendered in the browser | **Sample block** — GPU preflight measures the raw mesh before conversion |
+| <img src="docs/images/browser-gpu-preview.png" alt="Browser workspace with flanged bushing preview" width="100%"> | <img src="docs/images/browser-gpu-preview-block.png" alt="Browser workspace with sample block converted" width="100%"> |
+| **Interactive preview** — lightweight mesh preview before conversion, no WebGPU required | **Sample block** — converted with the exact box fast path; a shaded WebGPU view is available when the preflight can render the mesh |
 
 ## Verification
 
@@ -133,7 +133,7 @@ numbers are in the phase tables above.
 | Complex browser suite | **9/9 models pass** |
 | Dense-mesh fallback (`hop.stl`, 1,046,556 triangles) | **7,881-face faceted STEP, judge pass** (48 s native · 69 s browser; error-budget decimation to 8,130 triangles, browser STEP byte-identical to native) |
 | Dense genus 0/1 probes (516–525k triangles, generated) | Historical fixed-count baseline in [PERF.md](rust/mesh-mix-engine/PERF.md). Current tests also cover two narrow through-holes. |
-| Full browser suite, documented static server | **18/18 pass** |
+| Full browser suite, documented static server | **19/19 pass** |
 | Independent STEP import (OCP 7.9, CI only) | **pass** |
 | Browser server (`web/serve.py`) | **pass** |
 | Engine Wasm | **9.83 MB** raw · **3.69 MB gzip** · SIMD128 · cache `?v=44` |
@@ -142,7 +142,7 @@ numbers are in the phase tables above.
 | Fast-profile incremental build | **4.9 s** |
 
 The GitHub workflow runs the core browser tests and the OCP check; the full
-18-suite is the local acceptance suite. The OCP package is a pinned CI-only
+19-suite is the local acceptance suite. The OCP package is a pinned CI-only
 test dependency, not part of the browser bundle.
 
 ## What's next — Phase 5

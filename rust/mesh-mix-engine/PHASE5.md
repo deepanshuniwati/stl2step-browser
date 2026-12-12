@@ -22,7 +22,7 @@ plumbing.
   triangles is decimated to 12,000 triangles, built as a faceted solid, and
   judged against the original. A 1.05M-triangle bracket converts to an
   11,689-face STEP in about 75 s in the browser with a passing judge.
-- Current tests: **94 Rust tests**, **18/18 browser**, **9/9 complex CAD**.
+- Current tests: **97 Rust tests**, **19/19 browser**, **9/9 complex CAD**.
 - Still missing: the owner's full 382k-triangle scan and internal
   `ogeom-recon` stage counters.
 
@@ -47,7 +47,7 @@ The other complex cases are already within a useful range:
 | Ruled tapered boss | 1.3 s | 11 |
 | 1M-triangle dense box | 2.38 s | 6 |
 
-The current test run is 94 Rust tests and the 18-test browser suite. Every
+The current test run is 97 Rust tests and the 19-test browser suite. Every
 Phase 5 change must keep those passing and keep the judge and STEP read-back
 results at least as good as the baseline.
 
