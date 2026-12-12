@@ -233,6 +233,34 @@ fn closed_topology(mesh: &Triangulation) -> Option<MeshTopology> {
     })
 }
 
+/// Accept a planar candidate only if its tessellated boundary has the
+/// same shell count, handles and volume as the original mesh.
+fn planar_topology_matches(
+    document: &Document,
+    solid: &MeshSolid,
+    source: &Triangulation,
+    topology: MeshTopology,
+    tol: Tolerances,
+) -> bool {
+    if !solid.closed
+        || solid.report.shells != 1
+        || solid.report.faces > 64
+        || !solid.report.fallbacks.is_empty()
+    {
+        return false;
+    }
+    let Ok(tessellated) =
+        ogeom::mesh::triangulate(document.model(), &solid.shape, Deflection::default(), tol)
+    else {
+        return false;
+    };
+    let surface = tessellated.welded(tol);
+    let volume = source.volume().abs();
+    volume > 0.0
+        && (surface.volume().abs() - volume).abs() <= volume * 1e-4
+        && closed_topology(&surface) == Some(topology)
+}
+
 /// Convert a binary or ASCII STL to STEP.
 ///
 /// Returns the STEP bytes and a small JSON report. The caller must treat the
@@ -349,6 +377,54 @@ fn convert_scaled_stl(
         }
     }
 
+    // Merge planar regions before paying for edge collapses. Keep a separate
+    // checked candidate so curved or ambiguous meshes still use the existing route.
+    let mut verified_candidate = None;
+    if let Some(topology) =
+        dense_topology.filter(|topology| topology.shells == 1 && hinted.is_none())
+    {
+        let plane_distance = (2.0 * quantum)
+            .min(original_diagonal * 1e-6)
+            .max(tol.confusion());
+        if shapes::planar::has_few_support_planes(&mesh, plane_distance) {
+            progress("merging coplanar faces");
+            let stage = Instant::now();
+            let planar = MeshSolidOptions {
+                recognize: false,
+                sweeps: false,
+                patches: false,
+                coplanar_angle: 1e-3,
+                coplanar_distance: Some(plane_distance),
+                ..options
+            };
+            if let Ok((document, out)) = build_document(&mesh, &planar, tol)
+                && planar_topology_matches(&document, &out, &mesh, topology, tol)
+            {
+                timings.recognize_ms += elapsed_ms(stage);
+                progress("checking planar result against the mesh");
+                let stage = Instant::now();
+                let verdict = judge(
+                    &document,
+                    &out.shape,
+                    &mesh,
+                    judge_tolerance,
+                    weld,
+                    JudgeOptions {
+                        clean: false,
+                        points: None,
+                        recheck: true,
+                    },
+                );
+                timings.judge_ms += elapsed_ms(stage);
+                if verdict.fit_ok && verdict.ok {
+                    fast_path = Some("planar");
+                    verified_candidate = Some(verdict);
+                    hinted = Some((document, out));
+                }
+            }
+        }
+    }
+
     // For browser-sized faceted STEP, bound the local collapse error first.
     // A hard output ceiling prevents a detail-heavy scan from creating a
     // second huge workload in STEP construction and independent read-back.
@@ -376,7 +452,6 @@ fn convert_scaled_stl(
     }
     let simplified_faceted = decimation.is_some();
     let mut method = "cad";
-    let mut blend_verdict: Option<Verdict> = None;
     let mut blend_first_used = false;
     let mut fallback: Option<&'static str> = if simplified_faceted {
         Some("faceted")
@@ -408,7 +483,7 @@ fn convert_scaled_stl(
             timings.judge_ms = elapsed_ms(blend_judge_start);
             if candidate.fit_ok && candidate.ok && blend_solid.report.faces <= 100 {
                 hinted = Some((blend_document, blend_solid));
-                blend_verdict = Some(candidate);
+                verified_candidate = Some(candidate);
                 blend_first_used = true;
                 method = "blend";
             }
@@ -486,7 +561,8 @@ fn convert_scaled_stl(
         points: dense_box.then_some(30_000),
         recheck: !dense_box,
     };
-    let mut verdict = if let Some(precomputed) = blend_verdict {
+    let reused_judge = verified_candidate.is_some();
+    let mut verdict = if let Some(precomputed) = verified_candidate {
         precomputed
     } else if dense_box {
         Verdict::exact_box(judge_tolerance)
@@ -500,8 +576,8 @@ fn convert_scaled_stl(
             judge_options,
         )
     };
-    if !blend_first_used {
-        timings.judge_ms = elapsed_ms(judge_start);
+    if !reused_judge {
+        timings.judge_ms += elapsed_ms(judge_start);
     }
     // A fillet network can leave hundreds of small planar strips. Try the
     // public region-union + patch candidate when the ordinary result is

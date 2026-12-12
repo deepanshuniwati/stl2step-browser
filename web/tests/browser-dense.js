@@ -60,7 +60,7 @@ async (page) => {
     /3 CAD faces \(2 planes, 1 cylinder\)/, 180_000);
 
   const thinHoles = await convertAndSave(
-    "output/playwright/dense-thin-holes.stl", "dense-thin-holes.step", /Faceted STEP/, 720_000);
+    "output/playwright/dense-thin-holes.stl", "dense-thin-holes.step", /14 CAD faces \(14 planes\).*exact planar fast path/, 90_000);
 
   return {message, elapsed, torus, cylinder, thinHoles};
 }

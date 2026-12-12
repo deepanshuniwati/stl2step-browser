@@ -11,6 +11,7 @@ mod cone;
 mod cylinder;
 mod extrusion;
 mod loft;
+pub(crate) mod planar;
 mod revolution;
 mod torus;
 mod tube;

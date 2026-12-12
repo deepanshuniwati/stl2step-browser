@@ -63,14 +63,18 @@ def check_step(path, expected_spans, expected_volume, expected_cylinders=0,
     return TopoDS.Solid_s(solid)
 
 
-def check_through_holes(solid, centres, z_bounds, material_points):
+def check_through_holes(solid, centres, z_bounds, material_points, *, clearance=0.0):
     intersector = IntCurvesFace_ShapeIntersector()
     intersector.Load(solid, 1e-6)
+    probes = [(0.0, 0.0)]
+    if clearance:
+        probes.extend([(clearance, 0.0), (-clearance, 0.0), (0.0, clearance), (0.0, -clearance)])
     for x, y in centres:
-        axis = gp_Lin(gp_Pnt(x, y, 0.0), gp_Dir(0, 0, 1))
-        intersector.Perform(axis, *z_bounds)
-        if not intersector.IsDone() or intersector.NbPnt() != 0:
-            raise ValueError(f"Expected an unobstructed through-hole at {(x, y)} mm")
+        for dx, dy in probes:
+            axis = gp_Lin(gp_Pnt(x + dx, y + dy, 0.0), gp_Dir(0, 0, 1))
+            intersector.Perform(axis, *z_bounds)
+            if not intersector.IsDone() or intersector.NbPnt() != 0:
+                raise ValueError(f"Expected clearance through the hole at {(x, y)} mm")
 
     for xyz in material_points:
         classifier = BRepClass3d_SolidClassifier(solid, gp_Pnt(*xyz), 1e-6)
@@ -93,8 +97,10 @@ def main():
     check_through_holes(torus, [(0, 0)], (-11, 11), [(30, 0, 0)])
     plate = check_step(args.directory / "dense-thin-holes.step", (40, 24, 2),
                        (40 * 24 - 2 * 0.8**2) * 2)
-    check_through_holes(plate, [(10.4, 12.4), (30.4, 12.4)], (-1, 3),
-                        [(9.8, 12.4, 1), (11, 12.4, 1), (29.8, 12.4, 1), (31, 12.4, 1)])
+    centres = [(10.4, 12.4), (30.4, 12.4)]
+    offsets = [(-0.45, 0), (0.45, 0), (0, -0.45), (0, 0.45)]
+    material = [(x + dx, y + dy, 1) for x, y in centres for dx, dy in offsets]
+    check_through_holes(plate, centres, (-1, 3), material, clearance=0.35)
 
 
 if __name__ == "__main__":

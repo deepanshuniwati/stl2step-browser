@@ -123,7 +123,28 @@ signature. The wavy spends 20.6 s in `ogeom-recon`; `sweeps = false` is much
 faster but returns 12,288 faceted faces, so that is a kernel-side
 optimization, not an engine switch.
 
-### Dense fallback with an error budget
+### Dense planar reconstruction
+
+The 602,560-triangle plate with two 0.8 mm through-holes was measured in
+Node on the same Windows host. The table reports a single conversion per
+version, using Rust release-profile WASM. The base reused the packaged WASM
+from main. The branch build skipped post-link optimization.
+
+| Two-hole plate | Base `f73c838` | Planar reconstruction |
+|---|---:|---:|
+| Total engine time | 373.56 s | 7.64 s |
+| Triangle simplification | 367.75 s | Skipped |
+| Faces | 14 planar faces after faceting | 14 reconstructed planar faces |
+| Volume | 1,917.44 mm³ | 1,917.44 mm³ |
+| Fidelity judge | Pass | Pass |
+
+The local Chrome acceptance suite also measured the two-hole plate at
+5.18 s, compared with 285 s in the preceding release-profile run. Both runs
+skipped post-link optimization. The planar route checks supporting planes,
+closure, topology, volume and fidelity. Dense curved meshes such as the
+lumpy torus still use the error-budget route.
+
+### Previous dense fallback measurements with an error budget
 
 Local Chrome check on 2026-12-12 using the release-profile build without
 post-link optimization. These are single runs, with other suites running on

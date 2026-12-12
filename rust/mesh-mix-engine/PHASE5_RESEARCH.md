@@ -36,6 +36,22 @@ and browser/Wasm performance.
 | [CGAL](https://github.com/CGAL/cgal) / [Open3D](https://github.com/isl-org/Open3D) | GPL/LGPL / MIT | RANSAC/region-growing references; too heavy for the browser. |
 | [STEPcode](https://github.com/stepcode/stepcode) | LGPL-2.1 | STEP parsing/generation; not a recognition engine. |
 
+## Follow-up survey — planar mechanical parts, 2026-12-12
+
+| Primary source | Relevant technique | Decision for the Rust/WASM engine |
+|---|---|---|
+| [SolidOut / stl2step 1.11.0 release](https://github.com/BlinkingSun/stl2step/releases/tag/v1.11.0), [conversion pipeline](https://github.com/BlinkingSun/stl2step/blob/main/README.md) | Merge coplanar facets. The latest published TrueForm release also certifies chamfered bores against junction rims and recovers drafted walls. | Use the planar idea first. Junction-rim certification is a separate candidate for the existing curved-feature paths. |
+| [OCCT 8.0.2 same-domain unification](https://occt3d.com/dev/doc/refman/html/class_shape_upgrade___unify_same_domain.html), [mesh2step](https://github.com/tommasobbianchi/mesh2step/blob/main/README.md) | Merge adjacent faces on coincident surfaces with angular and linear tolerances. | Use ogeom's existing coplanar merge directly on the mesh, before constructing a faceted STEP. This avoids building a B-rep face per triangle before unifying. |
+| [SurfaceCraft 0.4.0](https://github.com/d0pawlus/SurfaceCraft/releases/tag/v0.4.0), [Untessellator](https://github.com/h0witzer/Untessellator/blob/main/README.md) | Segment, fit, then join patches. SurfaceCraft also refits patch boundaries for organic scans. | Keep this direction for scan and freeform work. The planar optimization stays independent of a new segmentation pipeline. |
+| [CGAL 6.2.1 mesh simplification](https://doc.cgal.org/latest/Surface_mesh_simplification/index.html), [meshoptimizer](https://github.com/zeux/meshoptimizer/blob/master/README.md#simplification) | Budgeted edge collapse and topology constraints reduce the triangle count. | Keep the existing guarded error-budget route for curved or ambiguous inputs. This branch targets cases where plane recovery can bypass triangle simplification altogether. |
+
+The native kernel profile on the 602,560-triangle two-hole plate reconstructed
+14 planar faces in 0.88 s in the build stage using ogeom with curved
+recognition disabled. The candidate route first checks support planes, then
+verifies shell count, handles, volume and the existing fidelity judge.
+Measured timings compare the base and branch versions of this project. See
+the planar reconstruction result in [PERF.md](PERF.md).
+
 ## Prioritized ideas
 
 | # | Idea | Target | Expected impact | Risk | Fits current code |

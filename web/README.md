@@ -69,7 +69,9 @@ faceted output and warnings from the solid or fidelity checks.
 The picker accepts binary STL up to 60 MB (about 1.2 million triangles). A
 closed edge-manifold mesh at 500,000+ triangles is classified by shell count
 and genus. Single shells with at most one handle try the fast exact detectors
-first. Faceting uses a collapse error budget and checks the reduced mesh's
+first. Dense single shells with a small set of supporting planes can merge
+into planar CAD faces before faceting. Faceting uses a collapse error budget
+and checks the reduced mesh's
 shell count and genus before STEP export. The result reports its actual
 triangle count, collapse error, and fidelity against the original. A mesh
 that still needs more than 48,000 triangles at that budget gets an explanation

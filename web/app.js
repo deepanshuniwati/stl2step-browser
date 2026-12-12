@@ -1,4 +1,4 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=43";
+import {setupGpuPreview} from "./gpu-preview.js?v=44";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -181,7 +181,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=43");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=44");
   if (token !== runToken) throw new Error("Cancelled.");
   const engine = takeIdleEngine();
   rustEngine = engine;
@@ -254,7 +254,7 @@ async function inspectFile(file) {
   try {
     validateFile(file);
     const bytes = await file.arrayBuffer();
-    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=43");
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=44");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
     request.engine = engine;

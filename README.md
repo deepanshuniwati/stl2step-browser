@@ -96,8 +96,9 @@ the native reference conversion timed out.
 - **Fast fallback for oversized topology.** The picker accepts up to 60 MB
   (about 1.2 million binary triangles). A closed edge-manifold mesh at
   500,000+ triangles is classified by shell count and genus. Single shells
-  with at most one handle try the fast exact detectors first. The faceted
-  route adapts its triangle count to an error budget and checks that shell
+  with at most one handle try the fast exact detectors first. Dense single
+  shells with a small set of supporting planes can merge into planar CAD
+  faces before simplification. The faceted route adapts its triangle count to an error budget and checks that shell
   count and genus survive. It reports the collapse error and judges the STEP
   against the original mesh. The faceted route stops if the error budget would
   leave more than 48,000 triangles.
@@ -135,7 +136,7 @@ numbers are in the phase tables above.
 | Full browser suite, documented static server | **18/18 pass** |
 | Independent STEP import (OCP 7.9, CI only) | **pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **9.83 MB** raw · **3.69 MB gzip** · SIMD128 · cache `?v=43` |
+| Engine Wasm | **9.83 MB** raw · **3.69 MB gzip** · SIMD128 · cache `?v=44` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |
