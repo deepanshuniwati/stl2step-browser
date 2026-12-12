@@ -28,16 +28,17 @@ codegen unit.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **9,829,105 B** (−21.8%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,689,313 B** (−6.7%) |
+| Engine Wasm | 12,565,851 B | **9,831,211 B** (−21.8%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,690,309 B** (−6.7%) |
 | GPU preview Wasm | 427,252 B | **232,700 B** |
 | GPU preview, gzip | — | **97,157 B** |
 
 The size rows were re-measured after the STL2STEP Browser rename, the first
 Phase 5 blend-first gate, the SIMD128 build and the STL-units/STEP-validation
 change (2026-12-11), after the dense genus 0/1 route and the judge
-far-point budget (2026-12-12), and again after the error-budget dense route
-with topology preservation (2026-12-12: 9,829,105 B raw / 3,689,313 B gzip);
+far-point budget (2026-12-12), after the error-budget dense route with
+topology preservation, and again after dense planar reconstruction
+(2026-12-12: 9,831,211 B raw / 3,690,309 B gzip);
 the timing rows above are from the 2026-12-08 baseline.
 SIMD128 also made the optimized Wasm smaller (9,736,720 B vs 10,088,944 B
 non-SIMD) and the four slow browser cases 8–14% faster back-to-back: cam

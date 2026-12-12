@@ -129,7 +129,7 @@ numbers are in the phase tables above.
 
 | Check | Result |
 |---|---|
-| Rust unit/integration tests | **96 passed** |
+| Rust unit/integration tests | **97 passed** |
 | Complex browser suite | **9/9 models pass** |
 | Dense-mesh fallback (`hop.stl`, 1,046,556 triangles) | **7,881-face faceted STEP, judge pass** (48 s native · 69 s browser; error-budget decimation to 8,130 triangles, browser STEP byte-identical to native) |
 | Dense genus 0/1 probes (516–525k triangles, generated) | Historical fixed-count baseline in [PERF.md](rust/mesh-mix-engine/PERF.md). Current tests also cover two narrow through-holes. |
