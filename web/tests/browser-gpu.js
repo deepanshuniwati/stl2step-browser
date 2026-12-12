@@ -13,6 +13,9 @@ async (page) => {
   if (!/12 triangles/.test(stats)) throw new Error(stats);
   if (!/0 degenerate/.test(stats)) throw new Error(stats);
   if (!/24,?000\.000 mm³ mesh volume/.test(stats)) throw new Error(stats);
+  const shaded = page.getByRole("button", {name: "Shaded view"});
+  await shaded.click();
+  if (await shaded.getAttribute("aria-pressed") !== "true") throw new Error("Shaded view did not turn on");
   await page.locator("#preview").screenshot({path: "output/playwright/gpu-preview.png"});
   await page.locator("#preview").hover({position: {x: 200, y: 160}});
   await page.mouse.down();
@@ -22,6 +25,8 @@ async (page) => {
     throw new Error(await page.locator("#gpu-status").innerText());
   }
 
+  await shaded.click();
+  if (await shaded.getAttribute("aria-pressed") !== "false") throw new Error("Shaded view did not turn off");
   await page.getByLabel("Choose an STL file").setInputFiles("output/playwright/flanged-bushing.stl");
   await page.getByRole("button", {name: "Convert to STEP"}).click();
   await page.locator("#status").filter({hasText: /6 CAD faces/}).waitFor({timeout: 120_000});

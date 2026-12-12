@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APP_FILES = {
     "index.html", "app.js", "frame-guard.js", "style.css", "gpu-preview.js",
-    "rust-engine.js", "rust-worker.js", "favicon.png",
+    "rust-engine.js", "rust-worker.js", "mesh-preview.js", "favicon.png",
 }
 APP_DIRECTORIES = {"samples", "rust-engine", "gpu-engine", "tests"}
 PUBLIC_FILES = {"LICENSE", "NOTICE.md", "THIRD_PARTY_NOTICES.md", ".well-known/security.txt"}

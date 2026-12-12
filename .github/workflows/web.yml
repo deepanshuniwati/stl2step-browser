@@ -89,7 +89,7 @@ jobs:
       - name: Browser acceptance
         run: |
           npx --no-install playwright-cli -s=ci open http://127.0.0.1:8765/web/ --browser=chrome
-          for test in browser-flow browser-result-labels browser-primitives browser-sweeps browser-cad-complex browser-judge browser-dense browser-repair browser-rust-recovery; do
+          for test in browser-flow browser-result-labels browser-primitives browser-sweeps browser-cad-complex browser-judge browser-dense browser-repair browser-rust-recovery browser-workspace; do
             npx --no-install playwright-cli -s=ci run-code --filename "web/tests/$test.js"
           done
 
@@ -139,7 +139,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site/web _site/.well-known
-          cp web/index.html web/app.js web/frame-guard.js web/style.css web/gpu-preview.js \
+          cp web/index.html web/app.js web/frame-guard.js web/style.css web/gpu-preview.js web/mesh-preview.js \
              web/rust-engine.js web/rust-worker.js web/favicon.png _site/web/
           cp -R web/rust-engine web/gpu-engine web/samples _site/web/
           cp LICENSE NOTICE.md THIRD_PARTY_NOTICES.md _site/

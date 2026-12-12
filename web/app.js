@@ -1,4 +1,5 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=44";
+import {setupGpuPreview} from "./gpu-preview.js?v=45";
+import {createMeshViewer} from "./mesh-preview.js?v=45";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -8,6 +9,18 @@ const sampleButton = document.querySelector("#sample");
 const cancelButton = document.querySelector("#cancel");
 const status = document.querySelector("#status");
 const download = document.querySelector("#download");
+const dropzone = document.querySelector("#dropzone");
+const selectedFile = document.querySelector("#selected-file");
+const dropTitle = document.querySelector("#drop-title");
+const browseLabel = document.querySelector("#browse-label");
+const flangeSample = document.querySelector("#flange-sample");
+const feedback = document.querySelector("#feedback");
+const progress = document.querySelector("#progress");
+const previewPanel = document.querySelector("#preview-panel");
+const previewCaption = document.querySelector("#preview-caption");
+const shadedToggle = document.querySelector("#preview-shaded");
+const gpuStats = document.querySelector("#gpu-stats");
+const meshViewer = createMeshViewer(document.querySelector("#mesh-preview"));
 const maxBinaryStlBytes = 84 + 60 * 1_000_000;
 const format = new Intl.NumberFormat(undefined, {maximumFractionDigits: 6});
 
@@ -18,6 +31,52 @@ let outputName;
 let gpuPreviewPromise;
 let inspection;
 let inputSpans;
+let viewVersion = 0;
+let meshAvailable = false;
+
+function showFileName(name = "") {
+  selectedFile.hidden = !name;
+  selectedFile.textContent = name;
+  dropTitle.hidden = Boolean(name);
+  browseLabel.textContent = name ? "choose another file" : "choose a file";
+}
+
+function resetPreview(caption) {
+  viewVersion += 1;
+  meshAvailable = false;
+  setGpuMeshAvailable(false);
+  previewCaption.textContent = caption;
+  gpuStats.textContent = "";
+  meshViewer.clear();
+}
+
+function showMesh(bytes, caption) {
+  meshAvailable = meshViewer.load(bytes);
+  previewCaption.textContent = meshAvailable ? caption : "Interactive preview unavailable for this mesh";
+}
+
+function showShadedPreview(shaded) {
+  previewPanel.classList.toggle("has-gpu-mesh", shaded);
+  shadedToggle.setAttribute("aria-pressed", String(shaded));
+}
+
+function setGpuMeshAvailable(available) {
+  const wantsShaded = shadedToggle.getAttribute("aria-pressed") === "true";
+  shadedToggle.hidden = !available || !meshAvailable;
+  showShadedPreview(available && (!meshAvailable || wantsShaded));
+}
+
+async function showSamplePreview() {
+  const version = viewVersion;
+  try {
+    const response = await fetch("./samples/flanged-bushing.stl");
+    if (!response.ok) throw new Error("Sample preview is unavailable.");
+    const bytes = await response.arrayBuffer();
+    if (version === viewVersion) showMesh(bytes, "Sample · Flanged bushing");
+  } catch {
+    if (version === viewVersion) previewCaption.textContent = "Choose an STL to preview";
+  }
+}
 
 function ensureGpuPreview() {
   gpuPreviewPromise ??= setupGpuPreview();
@@ -28,8 +87,13 @@ function setBusy(busy) {
   picker.disabled = busy;
   units.disabled = busy;
   sampleButton.disabled = busy;
+  flangeSample.disabled = busy;
+  dropzone.classList.toggle("is-disabled", busy);
   updateConvertButton();
   cancelButton.hidden = !busy;
+  progress.hidden = !busy;
+  if (busy) feedback.dataset.state = "working";
+  else if (feedback.dataset.state === "working") feedback.dataset.state = "idle";
 }
 
 function updateConvertButton() {
@@ -47,6 +111,7 @@ function clearDownload() {
 function setStatus(message, failed = false) {
   status.textContent = message;
   status.classList.toggle("error", failed);
+  feedback.dataset.state = failed ? "error" : picker.disabled ? "working" : message ? "idle" : "empty";
 }
 
 function offerDownload(chunks) {
@@ -154,6 +219,7 @@ function showRustResult(data) {
   setStatus(` · ${faceSummary(report)}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³${hintNote}.` +
     (detail ? ` ${detail}` : "") + repairSummary(report) + judgeSummary(report), warning);
   status.prepend(resultLabel);
+  feedback.dataset.state = warning ? "warning" : "ready";
   offerDownload([data.step]);
   window.meshMixLastResult = {mode: "rust", report, wasmMemoryBytes: data.wasmMemoryBytes};
 }
@@ -237,7 +303,7 @@ function showInputDimensions() {
   } else {
     inputDimensions.textContent = picker.files.length
       ? "Input dimensions unavailable for this STL."
-      : "Select an STL to see its dimensions in millimeters.";
+      : "Dimensions appear after you choose a file.";
   }
 }
 
@@ -254,6 +320,8 @@ async function inspectFile(file) {
   try {
     validateFile(file);
     const bytes = await file.arrayBuffer();
+    if (inspection !== request) return;
+    showMesh(bytes, "Input mesh");
     const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=44");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
@@ -265,8 +333,9 @@ async function inspectFile(file) {
     }
     inputSpans = Array.from(spans);
     keepIdleEngine(engine);
-  } catch (error) {
+  } catch {
     request.engine?.terminate();
+    if (inspection === request) previewCaption.textContent = "Choose a valid STL to preview";
   } finally {
     if (inspection === request) {
       inspection = undefined;
@@ -276,7 +345,7 @@ async function inspectFile(file) {
   }
 }
 
-async function run(getFile, scale = Number(units.value)) {
+async function run(getFile, scale = Number(units.value), sampleName = "") {
   const token = ++runToken;
   clearDownload();
   setBusy(true);
@@ -287,11 +356,20 @@ async function run(getFile, scale = Number(units.value)) {
     outputName = file.name.replace(/\.stl$/i, "") + ".step";
     const bytes = await file.arrayBuffer();
     if (token !== runToken) return;
+    if (sampleName) {
+      const selection = new DataTransfer();
+      selection.items.add(file);
+      picker.files = selection.files;
+      showMesh(bytes, sampleName);
+    }
     const preview = await ensureGpuPreview();
     let hint = null;
     if (preview && token === runToken) {
       try {
         const analysis = await preview.load(bytes, file.name, scale);
+        if (token !== runToken) return;
+        setGpuMeshAvailable(Boolean(analysis));
+        if (analysis && !meshAvailable) previewCaption.textContent = sampleName || "Input mesh";
         hint = analysis?.hint ? JSON.stringify(analysis.hint) : null;
       } catch (error) {
         console.warn("GPU preview failed; conversion continues.", error);
@@ -315,40 +393,99 @@ picker.addEventListener("change", () => {
   clearDownload();
   inputSpans = undefined;
   const file = picker.files[0];
-  setStatus(file ? `Selected ${file.name}.` : "Choose an STL or try the sample block.");
+  showFileName(file?.name);
+  resetPreview(file ? "Reading mesh…" : "Loading sample…");
+  setStatus(file ? "Check the STL units, then convert." : "");
   if (file) {
     inspectFile(file);
   } else {
     showInputDimensions();
     updateConvertButton();
+    showSamplePreview();
   }
+});
+
+function isFileDrag(event) {
+  return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+}
+
+dropzone.addEventListener("dragover", (event) => {
+  if (!isFileDrag(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = picker.disabled ? "none" : "copy";
+  dropzone.classList.toggle("is-dragging", !picker.disabled);
+});
+
+dropzone.addEventListener("dragleave", (event) => {
+  if (!dropzone.contains(event.relatedTarget)) dropzone.classList.remove("is-dragging");
+});
+
+dropzone.addEventListener("drop", (event) => {
+  if (!isFileDrag(event)) return;
+  event.preventDefault();
+  dropzone.classList.remove("is-dragging");
+  if (picker.disabled) return;
+  const files = event.dataTransfer.files;
+  if (files.length !== 1) {
+    setStatus("Drop one STL file at a time.", true);
+    return;
+  }
+  picker.files = files;
+  picker.dispatchEvent(new Event("change", {bubbles: true}));
 });
 
 units.addEventListener("change", () => {
   showInputDimensions();
-  document.querySelector("#gpu-stats").textContent = "";
+  gpuStats.textContent = "";
   if (outputURL) {
     clearDownload();
     setStatus(picker.files.length
       ? "Units changed. Convert again to download a STEP at the new scale."
-      : "Choose an STL or try the sample block.");
+      : "");
   }
 });
 
 convertButton.addEventListener("click", () => run(() => picker.files[0]));
 cancelButton.addEventListener("click", cancelCurrent);
-sampleButton.addEventListener("click", () => {
+function runSample(fileName, previewName, spans) {
   stopInspection();
   picker.value = "";
   units.value = "1";
-  inputSpans = [40, 30, 20];
+  showFileName(fileName);
+  resetPreview("Loading sample…");
+  inputSpans = spans;
   showInputDimensions();
   run(async () => {
-    const response = await fetch("./samples/block.stl");
+    const response = await fetch("./samples/" + fileName);
     if (!response.ok) throw new Error("The sample STL could not be loaded.");
-    return new File([await response.blob()], "block.stl");
-  }, 1);
+    return new File([await response.blob()], fileName);
+  }, 1, previewName);
+}
+
+sampleButton.addEventListener("click", () => runSample("block.stl", "Sample · Block", [40, 30, 20]));
+// Bounds of the bundled STL in its original millimeter units.
+flangeSample.addEventListener("click", () => runSample(
+  "flanged-bushing.stl", "Sample · Flanged bushing", [33.992392, 33.996197, 12],
+));
+async function zoomPreview(inward) {
+  if (!previewPanel.classList.contains("has-gpu-mesh")) {
+    meshViewer.zoom(inward ? 1.15 : 1 / 1.15);
+    return;
+  }
+  const preview = await ensureGpuPreview();
+  try {
+    preview?.zoom(inward);
+  } catch (error) {
+    console.warn("GPU zoom failed.", error);
+  }
+}
+
+document.querySelector("#zoom-in").addEventListener("click", () => zoomPreview(true));
+document.querySelector("#zoom-out").addEventListener("click", () => zoomPreview(false));
+shadedToggle.addEventListener("click", () => {
+  showShadedPreview(shadedToggle.getAttribute("aria-pressed") !== "true");
 });
+document.querySelector("#preview-reset").addEventListener("click", meshViewer.reset);
 
 window.meshMixRustConfig = window.meshMixRustConfig || {};
 window.meshMixTest = {
@@ -358,3 +495,4 @@ window.meshMixTest = {
 
 // Start the preview early so the page can say whether WebGPU is available.
 ensureGpuPreview();
+showSamplePreview();

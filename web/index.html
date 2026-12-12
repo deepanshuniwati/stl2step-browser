@@ -4,59 +4,113 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#101311">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; child-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>STL2STEP Browser</title>
   <link rel="icon" href="./favicon.png" type="image/png">
-  <link rel="stylesheet" href="./style.css?v=44">
+  <link rel="stylesheet" href="./style.css?v=45">
   <script src="./frame-guard.js?v=44"></script>
-  <script type="module" src="./app.js?v=44"></script>
+  <script type="module" src="./app.js?v=45"></script>
 </head>
 <body>
-  <main>
-    <h1>STL2STEP Browser</h1>
-    <p class="intro">Convert STL meshes to STEP files on this device.</p>
-    <section aria-label="STL conversion">
-      <label for="stl">Choose an STL file</label>
-      <input id="stl" type="file" accept=".stl">
-      <div class="unit-controls">
-        <label for="input-units">STL units</label>
-        <select id="input-units" aria-describedby="input-dimensions">
-          <option value="1">Millimeters (mm)</option>
-          <option value="10">Centimeters (cm)</option>
-          <option value="25.4">Inches (in)</option>
-        </select>
-      </div>
-      <p id="input-dimensions" class="input-dimensions" aria-live="polite">Select an STL to see its dimensions in millimeters.</p>
-      <div class="actions">
-        <button id="convert" type="button" disabled>Convert to STEP</button>
-        <button id="sample" type="button">Try sample block</button>
-        <button id="cancel" type="button" hidden>Cancel</button>
-      </div>
-      <div class="feedback">
-        <p id="status" role="status">Choose an STL or try the 40 × 30 × 20 mm sample.</p>
-        <a id="download" hidden>Download STEP</a>
-      </div>
-    </section>
-    <section id="preview-panel" class="preview-panel" aria-label="GPU mesh preview">
-      <div class="preview-head">
-        <div>
-          <h2>Mesh preview</h2>
-          <p class="preview-note">Drag to orbit, scroll to zoom. WebGPU renders the preview; conversion still uses Rust/WASM.</p>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>STL<span>2</span>STEP</div>
+      <p class="privacy"><span aria-hidden="true"></span>Files stay on this device</p>
+      <a class="source" href="https://github.com/deepanshuniwati/stl2step-browser/tree/main">Source <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="intro">
+      <h1>STL <span aria-hidden="true">→</span><span class="sr-only"> to </span> STEP</h1>
+      <p>Convert a triangle mesh into a STEP solid for your CAD tools.</p>
+    </div>
+
+    <div class="workspace">
+      <section class="panel converter" aria-labelledby="conversion-title">
+        <div class="panel-heading">
+          <h2 id="conversion-title">Convert a mesh</h2>
+          <span class="format-tag" aria-label="Output format STEP">.STEP</span>
         </div>
-        <button id="preview-reset" type="button">Reset view</button>
-      </div>
-      <div class="preview-stage">
-        <canvas id="preview" width="720" height="420" aria-label="WebGPU STL preview"></canvas>
-        <p id="gpu-status" class="gpu-status" role="note">GPU: select a mesh to preview.</p>
-      </div>
-      <p id="gpu-stats" class="gpu-stats"></p>
-    </section>
-    <p id="details" class="details">Rust/WASM engine · closed manifold STL up to 60 MB (about 1.2 million binary triangles) · analytic planes, cylinders, cones, spheres, tori, sweeps and fitted freeform patches · dense complex meshes simplified and faceted with a fidelity check · WebGPU preview and preflight when available · STEP exports in millimeters · Files stay on this device</p>
-    <footer>
-      <a href="https://github.com/deepanshuniwati/stl2step-browser/tree/main">Source</a>
-      <a href="../LICENSE">AGPL-3.0</a>
-      <a href="../NOTICE.md">Attribution</a>
-      <a href="../THIRD_PARTY_NOTICES.md">Dependency notices</a>
+
+        <div class="dropzone" id="dropzone">
+          <input id="stl" type="file" accept=".stl" aria-label="Choose an STL file" aria-describedby="file-limit selected-file">
+          <span class="file-icon" aria-hidden="true"><span></span></span>
+          <span id="selected-file" class="file-name" hidden></span>
+          <span id="drop-title" class="drop-title">Drop an STL here</span>
+          <span class="file-action">or <span id="browse-label">choose a file</span></span>
+          <span id="file-limit" class="file-limit">.STL <span aria-hidden="true">·</span> Up to 60 MB</span>
+        </div>
+
+        <div class="samples">
+          <button id="flange-sample" type="button">Try sample flange <span aria-hidden="true">↗</span></button>
+          <button id="sample" type="button">Try sample block</button>
+        </div>
+
+        <div class="unit-controls">
+          <div class="unit-label">
+            <label for="input-units">STL units</label>
+            <span>STEP exports in mm</span>
+          </div>
+          <select id="input-units" aria-describedby="input-dimensions">
+            <option value="1">Millimeters (mm)</option>
+            <option value="10">Centimeters (cm)</option>
+            <option value="25.4">Inches (in)</option>
+          </select>
+          <p id="input-dimensions" class="input-dimensions" aria-live="polite">Dimensions appear after you choose a file.</p>
+        </div>
+
+        <div class="actions">
+          <button id="convert" class="primary" type="button" disabled>Convert to STEP <span aria-hidden="true">→</span></button>
+          <button id="cancel" class="secondary" type="button" hidden>Cancel</button>
+        </div>
+
+        <div class="feedback" id="feedback" data-state="empty">
+          <div id="progress" class="progress" aria-hidden="true" hidden><span></span></div>
+          <p id="status" role="status"></p>
+          <a id="download" class="primary" hidden>Download STEP <span aria-hidden="true">↓</span></a>
+        </div>
+      </section>
+
+      <section id="preview-panel" class="panel preview-panel" aria-labelledby="preview-title">
+        <div class="panel-heading">
+          <h2 id="preview-title">Mesh preview</h2>
+          <div class="preview-actions">
+            <button id="preview-shaded" class="secondary" type="button" aria-pressed="false" hidden>Shaded view</button>
+            <button id="preview-reset" class="secondary" type="button">Reset view</button>
+          </div>
+        </div>
+        <div class="preview-stage">
+          <canvas id="mesh-preview" tabindex="0" aria-label="Interactive mesh preview" aria-describedby="preview-controls"></canvas>
+          <canvas id="preview" tabindex="0" aria-label="Interactive WebGPU mesh preview" aria-describedby="preview-controls"></canvas>
+          <p id="preview-caption" class="preview-caption">Loading sample…</p>
+          <div class="viewport-controls">
+            <p id="preview-controls" class="preview-controls">Drag to rotate<span class="wheel-tip"> · Scroll to zoom</span><span class="sr-only">. On the keyboard, use arrow keys to rotate, plus and minus to zoom, or Home to reset.</span></p>
+            <div class="zoom-controls">
+              <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+              <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+            </div>
+          </div>
+        </div>
+        <div class="preview-footer">
+          <p id="gpu-stats" class="gpu-stats"></p>
+          <p id="gpu-status" class="gpu-status" role="note">Interactive STL preview</p>
+        </div>
+      </section>
+    </div>
+
+    <footer class="footer">
+      <details>
+        <summary>File and export details</summary>
+        <p>Closed manifold meshes work best. Dense models may export as a faceted solid after a fidelity check.</p>
+      </details>
+      <nav aria-label="Project information">
+        <a href="../LICENSE">AGPL-3.0</a>
+        <a href="../NOTICE.md">Attribution</a>
+        <a href="../THIRD_PARTY_NOTICES.md">Dependencies</a>
+      </nav>
     </footer>
   </main>
 </body>

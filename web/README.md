@@ -61,6 +61,12 @@ browser accepts it and revalidates the Wasm on each load. A production static
 host should enable gzip or brotli for `.wasm`; the uncompressed file is about
 9.83 MB, the gzip copy about 3.69 MB.
 
+Drop an STL on the upload area or open the file picker. The lightweight preview
+appears before conversion and works without WebGPU. Drag or use arrow keys to
+rotate. Scroll, use plus and minus on the keyboard, or tap the mobile zoom
+buttons. Reset view returns to the starting angle. After conversion, Shaded view is available when WebGPU
+can render the mesh. Try the included flange or block to see a complete export.
+
 STL coordinates have no built-in unit. Choose millimeters, centimeters or inches
 and check the input dimensions before converting. STEP files and result
 measurements use millimeters. The result labels identify reconstructed solids,
@@ -113,6 +119,7 @@ npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-cad-comp
 | `browser-gpu.js` | WebGPU preview and compute preflight |
 | `browser-gpu-sphere.js` | GPU preflight chooses the exact-sphere path |
 | `browser-gpu-fallback.js` | Conversion continues without WebGPU |
+| `browser-workspace.js` | Mobile layout, interactive preview, file drop, sample, and STEP download |
 | `browser-user-scale.js` | Torus at the reported file scale |
 | `browser-primitives.js` | Box, cylinder, cone and torus, axis-aligned and rotated |
 | `browser-sweeps.js` | Extrusion and stepped revolution, axis-aligned and rotated |

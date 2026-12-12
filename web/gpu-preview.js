@@ -78,6 +78,22 @@ function bindControls() {
       setStatus(`GPU preview: ${error.message || error}`, true);
     }
   }, {passive: false});
+  canvas.addEventListener("keydown", (event) => {
+    if (!preview) return;
+    const controls = {
+      ArrowLeft: [-12, 0, 0], ArrowRight: [12, 0, 0],
+      ArrowUp: [0, -12, 0], ArrowDown: [0, 12, 0],
+      "+": [0, 0, -100], "=": [0, 0, -100], "-": [0, 0, 100],
+    };
+    if (!Object.hasOwn(controls, event.key) && event.key !== "Home") return;
+    event.preventDefault();
+    try {
+      if (event.key === "Home") preview.reset_view();
+      else preview.orbit(...controls[event.key]);
+    } catch (error) {
+      setStatus("GPU preview: " + (error.message || error), true);
+    }
+  });
   document.querySelector("#preview-reset")?.addEventListener("click", () => {
     try {
       preview?.reset_view();
@@ -96,10 +112,10 @@ export async function setupGpuPreview() {
   if (!canvas || !panel || !status) return null;
   if (!navigator.gpu) {
     panel.classList.add("unavailable");
-    setStatus("GPU: WebGPU is not available in this browser. Conversion still works.");
+    setStatus("WebGPU is not available · Interactive preview still works");
     return null;
   }
-  setStatus("GPU: starting WebGPU…");
+  setStatus("Starting WebGPU…");
   try {
     const {default: init, create_preview} = await import("./gpu-engine/mesh_mix_gpu.js?v=35");
     await init({module_or_path: new URL("./gpu-engine/mesh_mix_gpu_bg.wasm?v=35", import.meta.url)});
@@ -136,6 +152,9 @@ export async function setupGpuPreview() {
       async analyze() {
         if (!preview) return null;
         return JSON.parse(await preview.analyze());
+      },
+      zoom(inward) {
+        preview?.orbit(0, 0, inward ? -100 : 100);
       },
       resize,
     };
