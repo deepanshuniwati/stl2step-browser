@@ -57,7 +57,7 @@ def main() -> None:
     copied = copy_fixtures()
     dense = build_dense_block("--force" in sys.argv)
     dense_meshes = build_dense_meshes("--force" in sys.argv)
-    names = ", ".join(path.relative_to(ROOT) for path in [dense, *dense_meshes])
+    names = ", ".join(str(path.relative_to(ROOT)) for path in [dense, *dense_meshes])
     print(f"Prepared {copied} tracked fixtures and {names}.")
 
 
