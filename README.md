@@ -175,7 +175,8 @@ Known limits are tracked in [`PERF.md`](rust/mesh-mix-engine/PERF.md),
 
 ## Start the browser app
 
-From the repository root, run the launcher for your OS.
+[Open the live browser app](https://deepanshuniwati.github.io/stl2step-browser/web/).
+To build from source, run the launcher for your OS from the repository root.
 
 | System | Command |
 | --- | --- |
