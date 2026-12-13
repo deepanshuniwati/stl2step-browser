@@ -2,6 +2,11 @@ async (page) => {
   const origin = new URL(page.url()).origin;
   await page.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, "gpu", {configurable: true, get: () => undefined});
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...rest) {
+      if (this.canvas.id === "mesh-preview" && text === "Z") window.previewAxisY = y - this.canvas.clientHeight;
+      return fillText.call(this, text, x, y, ...rest);
+    };
   });
   const initialSize = page.viewportSize();
   const canvas = page.locator("#mesh-preview");
@@ -18,6 +23,20 @@ async (page) => {
       const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
       return pixels.some((byte, index) => index % 4 === 3 && byte > 0);
     });
+
+    await canvas.scrollIntoViewIfNeeded();
+    const {x, y, width, height} = await canvas.boundingBox();
+    const axisBeforeDrag = await page.evaluate(() => window.previewAxisY);
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2, y + height / 2 + 24);
+    await page.mouse.up();
+    await page.waitForFunction((before) => window.previewAxisY !== before, axisBeforeDrag);
+    const axisAfterDrag = await page.evaluate(() => window.previewAxisY);
+    if (axisAfterDrag <= axisBeforeDrag) throw new Error("Dragging down moved the front-facing Z axis upward");
+    await canvas.focus();
+    await page.keyboard.press("ArrowUp");
+    await page.waitForFunction((before) => window.previewAxisY < before, axisAfterDrag);
 
     const before = await canvas.evaluate((element) => element.toDataURL());
     await canvas.focus();

@@ -140,7 +140,7 @@ export function createMeshViewer(canvas) {
 
   function orbit(dx, dy) {
     view.azimuth += dx * .009;
-    view.tilt = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, view.tilt + dy * .009));
+    view.tilt = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, view.tilt - dy * .009));
     schedule();
   }
 

@@ -136,7 +136,7 @@ numbers are in the phase tables above.
 | Full browser suite, documented static server | **19/19 pass** |
 | Independent STEP import (OCP 7.9, CI only) | **pass** |
 | Browser server (`web/serve.py`) | **pass** |
-| Engine Wasm | **9.83 MB** raw · **3.69 MB gzip** · SIMD128 · cache `?v=44` |
+| Engine Wasm | **9.83 MB** raw · **3.69 MB gzip** · SIMD128 · cache `?v=46` |
 | GPU preview Wasm | **0.23 MB** · 0.10 MB gzip |
 | Incremental library Wasm build | **14 s** (was 110 s with native bins) |
 | Fast-profile incremental build | **4.9 s** |
