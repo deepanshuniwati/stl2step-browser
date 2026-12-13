@@ -216,6 +216,8 @@ python web/tests/verify_step_import.py
 - `web/tests/fixtures/` — tracked browser test meshes.
 - `web/tests/verify_step_import.py` — test-only independent STEP checker.
 - `docs/images/` — comparison renders used above.
+- [`AGENTS.md`](AGENTS.md) — contributor/agent guide: architecture, build
+  and verification protocol for working on this repository with an AI agent.
 
 Deeper notes: [`PROFILE.md`](rust/mesh-mix-engine/PROFILE.md),
 [`PHASE2.md`](rust/mesh-mix-engine/PHASE2.md),

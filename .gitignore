@@ -19,9 +19,9 @@ node_modules/
 /web/rust-engine/
 /web/gpu-engine/
 
-# AI agent instructions and local agent state (kept locally, never published)
+# AI agent instructions and local agent state (kept locally, never published;
+# AGENTS.md is the published contributor guide and is tracked on purpose)
 CLAUDE.md
-AGENTS.md
 .codex/
 .cursor/
 .windsurf/
