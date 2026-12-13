@@ -16,15 +16,20 @@ if ($InstallPrerequisites -and $NoSetup) {
 
 function Find-Python {
     foreach ($launcher in 'py.exe', 'python.exe') {
-        $tool = Get-Command $launcher -CommandType Application -ErrorAction SilentlyContinue
-        if (-not $tool) { continue }
-        $prefix = if ($launcher -eq 'py.exe') { @('-3') } else { @() }
-        try {
-            & $tool.Source @prefix -c 'import sys; sys.exit(sys.version_info < (3, 10))' *> $null
-        } catch {
-            continue
+        $prefix = @()
+        if ($launcher -eq 'py.exe') { $prefix = @('-3') }
+        foreach ($tool in (Get-Command $launcher -CommandType Application -All -ErrorAction SilentlyContinue)) {
+            try {
+                $version = & $tool.Source @prefix --version 2>$null
+            } catch {
+                continue
+            }
+            if ($LASTEXITCODE -eq 0 -and "$version" -match '^Python (\d+\.\d+)') {
+                if ([version]$Matches[1] -ge [version]'3.10') {
+                    return @{ Exe = $tool.Source; Prefix = $prefix }
+                }
+            }
         }
-        if ($LASTEXITCODE -eq 0) { return @{ Exe = $tool.Source; Prefix = @($prefix) } }
     }
     return $null
 }
