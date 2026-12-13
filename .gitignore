@@ -19,6 +19,14 @@ node_modules/
 /web/rust-engine/
 /web/gpu-engine/
 
+# AI agent instructions and local agent state (kept locally, never published)
+CLAUDE.md
+AGENTS.md
+.codex/
+.cursor/
+.windsurf/
+.opencode/
+
 # OS and editor files
 .DS_Store
 Thumbs.db

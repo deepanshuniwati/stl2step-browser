@@ -247,5 +247,4 @@ General Public License v3.0** (AGPL-3.0). It is derived from the original
 Mesh Mix-S2C project. See [`LICENSE`](LICENSE) and
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-Copyright © 2026 Tuna-The-First, Duvdivan and Claude (Anthropic's AI
-assistant).
+Copyright © 2026 Tuna-The-First and Duvdivan.

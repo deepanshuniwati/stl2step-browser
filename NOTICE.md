@@ -19,5 +19,4 @@ sources are **not part of this repository**. The comparison images in
 `docs/images/` come from the original Mesh Mix-S2C build and are used only in
 the README gallery.
 
-Copyright © 2026 Tuna-The-First, Duvdivan and Claude (Anthropic's AI
-assistant).
+Copyright © 2026 Tuna-The-First and Duvdivan.

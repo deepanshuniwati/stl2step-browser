@@ -332,4 +332,4 @@ native judge also passes all four required browser STEPs (`ok=true`,
    and add it to the required list.
 5. Before a release, run the full engine suite as well:
    `.venv/bin/python -E -s -m pytest -q tests/engine` (and the desktop tests
-   and lint listed in `CLAUDE.md`).
+   and lint).
