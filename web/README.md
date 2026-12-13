@@ -54,6 +54,10 @@ python web/serve.py                       # compressed static server
 python -m http.server 8765 --bind 127.0.0.1
 ```
 
+The [one-command launchers](../AGENTS.md#start-the-app) build missing or
+stale bundles and start the loopback server. The guide covers both Windows and
+Linux prerequisites, a custom port, and serving existing bundles.
+
 Open <http://127.0.0.1:8765/web/>. No model data leaves the page: the server
 only serves application and Wasm files with GET requests. `web/serve.py`
 serves `mesh_mix_engine_bg.wasm.gz` with `Content-Encoding: gzip` when the
