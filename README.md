@@ -6,6 +6,12 @@ Convert STL files to STEP for your CAD tools. Preview the mesh, check its size, 
 
 ![STL2STEP workspace showing an interactive preview of a flanged bushing](docs/images/browser-gpu-preview.png)
 
+## Why Rust and WebAssembly?
+
+The Rust geometry engine compiles to WebAssembly and runs in a browser worker. Your STL stays on your device, and you can keep rotating the preview while the engine reconstructs CAD faces, checks the result against the input mesh, and reads the exported STEP back for verification.
+
+The measured release build was **3.69 MB with gzip** for the conversion engine and **97 KB with gzip** for the optional GPU preview module. A smaller download uses less data and can get the engine ready sooner on a slow connection.
+
 ## Convert a file
 
 1. **Choose an STL** or drop it into the workspace. Select **Try sample flange** or **Try sample block** to see the full workflow.
