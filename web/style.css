@@ -132,13 +132,26 @@ button:disabled, select:disabled { cursor: default; }
 #status.error, #status.error strong { color: #ffb793; }
 #download { width: 100%; justify-content: space-between; margin-top: 13px; }
 .feedback[data-state="warning"] #download { background: #ffd3af; color: #302016; }
-.progress { height: 3px; margin: 0 0 12px; overflow: hidden; border-radius: 3px; background: #303d2d; }
+.conversion-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: .75rem;
+}
+.conversion-progress #elapsed { grid-area: 1 / 2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.conversion-progress #cancel { grid-area: 1 / 3; }
+.progress { grid-column: 1 / -1; height: 3px; overflow: hidden; border-radius: 3px; background: #303d2d; }
 .progress span { display: block; height: 100%; width: 30%; background: var(--accent); animation: working 1.4s ease-in-out infinite alternate; }
 @keyframes working { from { transform: translateX(-15%); } to { transform: translateX(245%); } }
 
 .preview-panel { display: flex; flex-direction: column; padding: clamp(12px, 1.8vw, 20px); }
 .preview-panel > .panel-heading { padding: 0 4px 13px; }
 .preview-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.preview-mode { display: flex; gap: 3px; }
+.preview-mode button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .preview-panel .secondary { min-height: 36px; font-size: .76rem; }
 #preview-shaded[aria-pressed="true"] { border-color: #789969; color: var(--accent); }
 .preview-stage {

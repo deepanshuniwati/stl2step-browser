@@ -3,7 +3,7 @@
 const MAX_TRIANGLES = 2400;
 const MAX_ASCII_PREVIEW_BYTES = 6 * 1024 * 1024;
 
-function sampleTriangles(bytes) {
+export function sampleTriangles(bytes) {
   const view = new DataView(bytes);
   const count = bytes.byteLength >= 84 ? view.getUint32(80, true) : 0;
   const vertices = [];
@@ -49,7 +49,7 @@ const initialView = {azimuth: -0.48, tilt: 0.84, zoom: 1};
 
 export function createMeshViewer(canvas) {
   const ctx = canvas.getContext("2d");
-  if (!ctx) return {load: () => false, reset() {}, clear() {}, zoom() {}};
+  if (!ctx) return {show: () => false, reset() {}, zoom() {}};
   let vertices;
   let view = {...initialView};
   let drag;
@@ -184,14 +184,11 @@ export function createMeshViewer(canvas) {
   new ResizeObserver(schedule).observe(canvas);
 
   return {
-    load(bytes) {
-      vertices = sampleTriangles(bytes);
-      reset();
-      return Boolean(vertices);
-    },
-    clear() {
-      vertices = undefined;
-      reset();
+    show(mesh, resetView = false) {
+      vertices = mesh;
+      if (resetView) reset();
+      else schedule();
+      return Boolean(vertices?.length);
     },
     reset,
     zoom,

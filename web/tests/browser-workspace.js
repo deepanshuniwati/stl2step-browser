@@ -71,13 +71,18 @@ async (page) => {
     await page.getByRole("button", {name: "Try sample flange"}).click();
     await status.filter({hasText: /6 CAD faces/}).waitFor({timeout: 90_000});
     await caption.filter({hasText: "Flanged bushing"}).waitFor();
+    await page.getByRole("button", {name: "Result", exact: true}).click();
+    await caption.filter({hasText: "STEP result"}).waitFor();
+    if (await page.evaluate(() => document.documentElement.scrollWidth) > 390) {
+      throw new Error("Result controls overflow at 390 px");
+    }
     await page.getByLabel("STL units").selectOption("10");
     await page.locator("#input-dimensions").filter({hasText: /339[.,]92392 × 339[.,]96197 × 120 mm/}).waitFor();
     if (await download.isVisible()) throw new Error("Sample download was retained after changing units");
     if (!await page.getByRole("button", {name: "Convert to STEP"}).isEnabled()) {
       throw new Error("The selected sample cannot be converted again");
     }
-    return "Mobile layout, pre-conversion preview, keyboard orbit, drag and drop, flange sample, and STEP download passed.";
+    return "Mobile layout, input and result previews, keyboard orbit, drag and drop, flange sample, and STEP download passed.";
   } finally {
     if (initialSize) await page.setViewportSize(initialSize);
   }

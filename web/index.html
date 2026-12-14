@@ -9,9 +9,9 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; child-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>STL2STEP Browser</title>
   <link rel="icon" href="./favicon.png" type="image/png">
-  <link rel="stylesheet" href="./style.css?v=46">
-  <script src="./frame-guard.js?v=46"></script>
-  <script type="module" src="./app.js?v=46"></script>
+  <link rel="stylesheet" href="./style.css?v=47">
+  <script src="./frame-guard.js?v=47"></script>
+  <script type="module" src="./app.js?v=47"></script>
 </head>
 <body>
   <header class="topbar">
@@ -64,11 +64,9 @@
 
         <div class="actions">
           <button id="convert" class="primary" type="button" disabled>Convert to STEP <span aria-hidden="true">→</span></button>
-          <button id="cancel" class="secondary" type="button" hidden>Cancel</button>
         </div>
 
         <div class="feedback" id="feedback" data-state="empty">
-          <div id="progress" class="progress" aria-hidden="true" hidden><span></span></div>
           <p id="status" role="status"></p>
           <a id="download" class="primary" hidden>Download STEP <span aria-hidden="true">↓</span></a>
         </div>
@@ -78,9 +76,19 @@
         <div class="panel-heading">
           <h2 id="preview-title">Mesh preview</h2>
           <div class="preview-actions">
+            <div id="preview-mode" class="preview-mode" role="group" aria-label="Preview model" hidden>
+              <button id="preview-input" class="secondary" type="button" aria-pressed="true">Input</button>
+              <button id="preview-result" class="secondary" type="button" aria-pressed="false">Result</button>
+            </div>
             <button id="preview-shaded" class="secondary" type="button" aria-pressed="false" hidden>Shaded view</button>
             <button id="preview-reset" class="secondary" type="button">Reset view</button>
           </div>
+        </div>
+        <div id="conversion-progress" class="conversion-progress" hidden>
+          <span id="preview-stage-status" aria-hidden="true"></span>
+          <div class="progress" aria-hidden="true"><span></span></div>
+          <span id="elapsed">0:00 elapsed</span>
+          <button id="cancel" class="secondary" type="button" hidden>Cancel</button>
         </div>
         <div class="preview-stage">
           <canvas id="mesh-preview" tabindex="0" aria-label="Interactive mesh preview" aria-describedby="preview-controls"></canvas>

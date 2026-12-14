@@ -67,6 +67,15 @@ a revalidating cache header. A production static host should do the same.
 
 ## Conversion runtime
 
+### Live preview verification
+
+The Result view reuses the tessellation already produced to measure the
+re-imported STEP. The worker transfers at most 2,400 triangles (86,400 bytes
+of normalized coordinates) for the preview. In one local Chrome run using
+release-profile Wasm without post-link optimization, the dense box took
+2.13 s, the lumpy torus 45.20 s, the dense cylinder 7.35 s, and the thin-hole
+plate 5.15 s. These browser acceptance timings have no paired baseline.
+
 ### Cam
 
 The cam fast path spent 6.5 s of its 7.8 s native conversion in the build,

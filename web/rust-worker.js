@@ -1,12 +1,12 @@
 // Rust/WASM engine worker. The Rust crate owns mesh recognition, B-rep
 // construction and STEP I/O; this worker only moves bytes.
 
-import init, {convert_with_units, stl_dimensions} from "./rust-engine/mesh_mix_engine.js?v=46";
+import init, {convert_with_units, stl_dimensions} from "./rust-engine/mesh_mix_engine.js?v=47";
 
 let ready;
 self.onmessage = async ({data}) => {
   try {
-    ready ??= init({module_or_path: new URL("./rust-engine/mesh_mix_engine_bg.wasm?v=46", import.meta.url)});
+    ready ??= init({module_or_path: new URL("./rust-engine/mesh_mix_engine_bg.wasm?v=47", import.meta.url)});
     const wasm = await ready;
     const bytes = new Uint8Array(data.bytes);
     if (data.inspect) {
@@ -22,9 +22,13 @@ self.onmessage = async ({data}) => {
     }, hint, data.scale ?? 1);
     const step = result.step;
     const report = result.report;
+    const preview = result.take_preview();
     result.free();
     const wasmMemoryBytes = wasm.memory.buffer.byteLength;
-    self.postMessage({type: "result", attemptId: data.attemptId, step, report, wasmMemoryBytes}, [step.buffer]);
+    self.postMessage(
+      {type: "result", attemptId: data.attemptId, step, report, preview, wasmMemoryBytes},
+      [step.buffer, preview.buffer],
+    );
   } catch (error) {
     console.error(error);
     self.postMessage({type: "error", attemptId: data.attemptId, message: String(error.message || error)});

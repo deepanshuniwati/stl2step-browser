@@ -284,7 +284,7 @@ pub fn convert_stl_bytes_with_progress_hint(
     hint_json: &str,
     progress: &mut dyn FnMut(&str),
 ) -> Result<(Vec<u8>, String), String> {
-    convert_scaled_stl(bytes, hint_json, 1.0, progress)
+    convert_scaled_stl(bytes, hint_json, 1.0, progress, None)
 }
 
 fn convert_scaled_stl(
@@ -292,6 +292,7 @@ fn convert_scaled_stl(
     hint_json: &str,
     mm_per_unit: f64,
     progress: &mut dyn FnMut(&str),
+    preview: Option<&mut Vec<f32>>,
 ) -> Result<(Vec<u8>, String), String> {
     let total_start = Instant::now();
     let mut timings = Timings::default();
@@ -732,6 +733,32 @@ fn convert_scaled_stl(
         }
         if hi.iter().all(|value| value.is_finite()) {
             spans = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+            if let Some(preview) = preview
+                && read.solids.len() == 1
+            {
+                let span = spans.into_iter().fold(0.0_f64, f64::max);
+                let count = tessellated.triangles.len();
+                // Match the lightweight viewer's triangle budget. Normalize
+                // before converting to f32 so far-off-origin meshes stay sharp.
+                let samples = count.min(2_400);
+                if span.is_finite() && span > 0.0 {
+                    let center =
+                        std::array::from_fn::<_, 3, _>(|axis| lo[axis] + spans[axis] * 0.5);
+                    preview.reserve(samples * 9);
+                    for index in 0..samples {
+                        let sampled_index = (index as u64 * count as u64 / samples as u64) as usize;
+                        let triangle = tessellated.triangles[sampled_index];
+                        for vertex in triangle {
+                            let point = tessellated.positions[vertex as usize];
+                            let coordinates = [point.x, point.y, point.z];
+                            preview
+                                .extend((0..3).map(|axis| {
+                                    ((coordinates[axis] - center[axis]) / span) as f32
+                                }));
+                        }
+                    }
+                }
+            }
         }
     }
     timings.bounds_ms = elapsed_ms(stage);
@@ -800,6 +827,7 @@ fn convert_scaled_stl(
 pub struct Conversion {
     step: Vec<u8>,
     report: String,
+    preview: Vec<f32>,
 }
 
 #[wasm_bindgen]
@@ -813,13 +841,21 @@ impl Conversion {
     pub fn report(&self) -> String {
         self.report.clone()
     }
+
+    pub fn take_preview(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.preview)
+    }
 }
 
 /// Convert STL bytes to STEP bytes. Errors are user-readable messages.
 #[wasm_bindgen]
 pub fn convert(bytes: &[u8]) -> Result<Conversion, JsValue> {
     convert_stl_bytes(bytes)
-        .map(|(step, report)| Conversion { step, report })
+        .map(|(step, report)| Conversion {
+            step,
+            report,
+            preview: Vec::new(),
+        })
         .map_err(|error| JsValue::from_str(&error))
 }
 
@@ -861,8 +897,13 @@ pub fn convert_with_units(
     let mut report = |stage: &str| {
         let _ = progress.call1(&JsValue::NULL, &JsValue::from_str(stage));
     };
-    convert_scaled_stl(bytes, hint, mm_per_unit, &mut report)
-        .map(|(step, report)| Conversion { step, report })
+    let mut preview = Vec::new();
+    convert_scaled_stl(bytes, hint, mm_per_unit, &mut report, Some(&mut preview))
+        .map(|(step, report)| Conversion {
+            step,
+            report,
+            preview,
+        })
         .map_err(|error| JsValue::from_str(&error))
 }
 

@@ -71,6 +71,12 @@ rotate. Scroll, use plus and minus on the keyboard, or tap the mobile zoom
 buttons. Reset view returns to the starting angle. After conversion, Shaded view is available when WebGPU
 can render the mesh. Try the included flange or block to see a complete export.
 
+The input stays interactive during conversion. The workspace shows the active
+engine stage and elapsed time, and Cancel stops the worker. After a successful
+export with a renderable solid, Input and Result switch between the STL and a
+sampled tessellation of the re-imported STEP while keeping the lightweight
+viewer’s camera angle and zoom.
+
 STL coordinates have no built-in unit. Choose millimeters, centimeters or inches
 and check the input dimensions before converting. STEP files and result
 measurements use millimeters. The result labels identify reconstructed solids,

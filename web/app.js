@@ -1,5 +1,5 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=46";
-import {createMeshViewer} from "./mesh-preview.js?v=46";
+import {setupGpuPreview} from "./gpu-preview.js?v=47";
+import {createMeshViewer, sampleTriangles} from "./mesh-preview.js?v=47";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -15,9 +15,14 @@ const dropTitle = document.querySelector("#drop-title");
 const browseLabel = document.querySelector("#browse-label");
 const flangeSample = document.querySelector("#flange-sample");
 const feedback = document.querySelector("#feedback");
-const progress = document.querySelector("#progress");
+const progress = document.querySelector("#conversion-progress");
+const previewStageStatus = document.querySelector("#preview-stage-status");
+const elapsed = document.querySelector("#elapsed");
 const previewPanel = document.querySelector("#preview-panel");
 const previewCaption = document.querySelector("#preview-caption");
+const previewMode = document.querySelector("#preview-mode");
+const previewInput = document.querySelector("#preview-input");
+const previewResult = document.querySelector("#preview-result");
 const shadedToggle = document.querySelector("#preview-shaded");
 const gpuStats = document.querySelector("#gpu-stats");
 const meshViewer = createMeshViewer(document.querySelector("#mesh-preview"));
@@ -32,7 +37,14 @@ let gpuPreviewPromise;
 let inspection;
 let inputSpans;
 let viewVersion = 0;
-let meshAvailable = false;
+let inputMesh;
+let inputCaption;
+let resultMesh;
+let showingResult = false;
+let gpuMeshAvailable = false;
+let preferShaded = false;
+let startedAt;
+let elapsedTimer;
 
 function showFileName(name = "") {
   selectedFile.hidden = !name;
@@ -43,16 +55,29 @@ function showFileName(name = "") {
 
 function resetPreview(caption) {
   viewVersion += 1;
-  meshAvailable = false;
+  inputMesh = undefined;
+  inputCaption = caption;
   setGpuMeshAvailable(false);
-  previewCaption.textContent = caption;
+  displayPreview(false, true);
   gpuStats.textContent = "";
-  meshViewer.clear();
 }
 
 function showMesh(bytes, caption) {
-  meshAvailable = meshViewer.load(bytes);
-  previewCaption.textContent = meshAvailable ? caption : "Interactive preview unavailable for this mesh";
+  inputMesh = sampleTriangles(bytes);
+  inputCaption = caption;
+  displayPreview(false, true);
+}
+
+function displayPreview(result, resetView = false) {
+  showingResult = result;
+  const visible = meshViewer.show(result ? resultMesh : inputMesh, resetView);
+  previewInput.setAttribute("aria-pressed", String(!result));
+  previewResult.setAttribute("aria-pressed", String(result));
+  previewCaption.textContent = result ? "STEP result · Tessellated preview" : inputCaption;
+  if (!result && !visible && !gpuMeshAvailable && inputMesh === null) {
+    previewCaption.textContent = "Interactive preview unavailable for this mesh";
+  }
+  updateShadedPreview();
 }
 
 function showShadedPreview(shaded) {
@@ -61,9 +86,14 @@ function showShadedPreview(shaded) {
 }
 
 function setGpuMeshAvailable(available) {
-  const wantsShaded = shadedToggle.getAttribute("aria-pressed") === "true";
-  shadedToggle.hidden = !available || !meshAvailable;
-  showShadedPreview(available && (!meshAvailable || wantsShaded));
+  gpuMeshAvailable = available;
+  if (!showingResult && available) previewCaption.textContent = inputCaption;
+  updateShadedPreview();
+}
+
+function updateShadedPreview() {
+  shadedToggle.hidden = showingResult || !gpuMeshAvailable || !inputMesh;
+  showShadedPreview(!showingResult && gpuMeshAvailable && (!inputMesh || preferShaded));
 }
 
 async function showSamplePreview() {
@@ -83,6 +113,11 @@ function ensureGpuPreview() {
   return gpuPreviewPromise;
 }
 
+function updateElapsed() {
+  const seconds = Math.floor((performance.now() - startedAt) / 1000);
+  elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} elapsed`;
+}
+
 function setBusy(busy) {
   picker.disabled = busy;
   units.disabled = busy;
@@ -92,8 +127,15 @@ function setBusy(busy) {
   updateConvertButton();
   cancelButton.hidden = !busy;
   progress.hidden = !busy;
-  if (busy) feedback.dataset.state = "working";
-  else if (feedback.dataset.state === "working") feedback.dataset.state = "idle";
+  if (busy) {
+    startedAt = performance.now();
+    updateElapsed();
+    elapsedTimer = setInterval(updateElapsed, 250);
+    feedback.dataset.state = "working";
+  } else {
+    clearInterval(elapsedTimer);
+    if (feedback.dataset.state === "working") feedback.dataset.state = "idle";
+  }
 }
 
 function updateConvertButton() {
@@ -105,11 +147,15 @@ function clearDownload() {
   outputURL = undefined;
   download.removeAttribute("href");
   download.hidden = true;
+  resultMesh = undefined;
+  previewMode.hidden = true;
+  if (showingResult) displayPreview(false);
   window.meshMixLastResult = undefined;
 }
 
 function setStatus(message, failed = false) {
   status.textContent = message;
+  if (picker.disabled && !failed) previewStageStatus.textContent = message;
   status.classList.toggle("error", failed);
   feedback.dataset.state = failed ? "error" : picker.disabled ? "working" : message ? "idle" : "empty";
 }
@@ -184,6 +230,7 @@ function judgeSummary(report) {
 function showRustResult(data) {
   const report = JSON.parse(data.report);
   const faceted = report.method === "faceted" || report.fallback === "faceted";
+  const hasResultPreview = data.preview?.length && data.preview.every(Number.isFinite);
   const decimationWarning = report.decimation_target_met === false ||
     (Number.isFinite(report.decimation_budget) && report.decimation_error > report.decimation_budget);
   const warning = report.closed !== true || report.step_solids !== 1 ||
@@ -208,6 +255,7 @@ function showRustResult(data) {
       ? "Collapse error budget: " + format.format(report.decimation_budget) + " mm."
       : "",
     decimationWarning ? "The simplification did not meet its error budget." : "",
+    hasResultPreview ? "" : "STEP preview is unavailable for this result.",
   ].filter(Boolean).join(" ");
   const hintNote = report.fast_path
     ? (report.fast_path === "sphere"
@@ -221,6 +269,10 @@ function showRustResult(data) {
   status.prepend(resultLabel);
   feedback.dataset.state = warning ? "warning" : "ready";
   offerDownload([data.step]);
+  if (hasResultPreview) {
+    resultMesh = data.preview;
+    previewMode.hidden = false;
+  }
   window.meshMixLastResult = {mode: "rust", report, wasmMemoryBytes: data.wasmMemoryBytes};
 }
 
@@ -247,7 +299,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=46");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=47");
   if (token !== runToken) throw new Error("Cancelled.");
   const engine = takeIdleEngine();
   rustEngine = engine;
@@ -283,8 +335,9 @@ function cancelCurrent() {
     rustEngine = undefined;
   }
   clearDownload();
-  setStatus("Cancelled. Choose an STL to convert.");
+  setStatus("Cancelled. You can retry the same STL or choose another file.");
   setBusy(false);
+  if (picker.files.length) convertButton.focus();
 }
 
 function validateFile(file) {
@@ -322,7 +375,7 @@ async function inspectFile(file) {
     const bytes = await file.arrayBuffer();
     if (inspection !== request) return;
     showMesh(bytes, "Input mesh");
-    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=46");
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=47");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
     request.engine = engine;
@@ -352,6 +405,7 @@ async function run(getFile, scale = Number(units.value), sampleName = "") {
   setStatus("Reading STL…");
   try {
     const file = await getFile();
+    if (token !== runToken) return;
     validateFile(file);
     outputName = file.name.replace(/\.stl$/i, "") + ".step";
     const bytes = await file.arrayBuffer();
@@ -362,6 +416,8 @@ async function run(getFile, scale = Number(units.value), sampleName = "") {
       picker.files = selection.files;
       showMesh(bytes, sampleName);
     }
+    if (token !== runToken) return;
+    setStatus("Preparing mesh preview…");
     const preview = await ensureGpuPreview();
     let hint = null;
     if (preview && token === runToken) {
@@ -369,7 +425,6 @@ async function run(getFile, scale = Number(units.value), sampleName = "") {
         const analysis = await preview.load(bytes, file.name, scale);
         if (token !== runToken) return;
         setGpuMeshAvailable(Boolean(analysis));
-        if (analysis && !meshAvailable) previewCaption.textContent = sampleName || "Input mesh";
         hint = analysis?.hint ? JSON.stringify(analysis.hint) : null;
       } catch (error) {
         console.warn("GPU preview failed; conversion continues.", error);
@@ -483,8 +538,11 @@ async function zoomPreview(inward) {
 document.querySelector("#zoom-in").addEventListener("click", () => zoomPreview(true));
 document.querySelector("#zoom-out").addEventListener("click", () => zoomPreview(false));
 shadedToggle.addEventListener("click", () => {
-  showShadedPreview(shadedToggle.getAttribute("aria-pressed") !== "true");
+  preferShaded = shadedToggle.getAttribute("aria-pressed") !== "true";
+  updateShadedPreview();
 });
+previewInput.addEventListener("click", () => displayPreview(false));
+previewResult.addEventListener("click", () => displayPreview(true));
 document.querySelector("#preview-reset").addEventListener("click", meshViewer.reset);
 
 window.meshMixRustConfig = window.meshMixRustConfig || {};

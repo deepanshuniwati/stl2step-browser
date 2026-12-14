@@ -13,6 +13,7 @@ Convert STL files to STEP for your CAD tools. Preview the mesh, check its size, 
 3. **Convert and download.** Select **Convert to STEP**, review the result and any warnings, then select **Download STEP**.
 
 Drag the preview to rotate it. Scroll or use the on-screen zoom controls to zoom. **Reset view** restores the starting angle.
+Keep exploring the input mesh during conversion while the app shows the current stage and elapsed time. Select **Cancel** to stop. After conversion, use **Input** and **Result** to compare the mesh with the preview of the exported STEP.
 
 ### Read the result
 
