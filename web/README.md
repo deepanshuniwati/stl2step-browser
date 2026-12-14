@@ -152,8 +152,8 @@ python web/tests/verify_step_import.py
 
 The full suite takes a few minutes; the 50k wavy wall is the longest case. The
 bracket is now about 15 s after the blend-first gate. `browser-bench.js` is the
-Phase 5 baseline harness; it is not part of the acceptance loop. WebGPU tests
-need a browser/GPU that supports WebGPU; the fallback test does not.
+conversion benchmark harness. The WebGPU tests require a browser and GPU
+with WebGPU support. The fallback test can run without WebGPU.
 
 The GitHub workflow runs the Rust tests, builds the Wasm, prepares fixtures
 and runs the core browser tests. On a public `main` branch it also deploys
@@ -173,10 +173,6 @@ The current measurements are in
 - 1M dense block **0.94 s** native / **2.38 s** browser, 6 faces;
 - historical fixed-count dense bracket `hop.stl` **48 s** native / **75 s** browser: 1.05M → 12k
   triangles, 11,689 faceted faces, judge pass, 20.9 MB STEP.
-
-The complex-CAD phase results and known limits are in
-[`PHASE4.md`](../rust/mesh-mix-engine/PHASE4.md) and
-[`PHASE4_VERIFY.md`](../rust/mesh-mix-engine/PHASE4_VERIFY.md).
 
 ## Project layout
 

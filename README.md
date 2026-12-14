@@ -63,7 +63,7 @@ Open **[http://127.0.0.1:8765/web/](http://127.0.0.1:8765/web/)** and try the sa
 - The picker accepts ASCII and binary STL files up to 60 MB, or about 1.2 million binary triangles. The lightweight preview works without WebGPU. Shaded preview is available when WebGPU can render the mesh.
 - Dense planar parts can recover planar faces directly. Eligible meshes can also simplify into faceted solids within an error budget. On the documented 602,560-triangle plate, planar reconstruction kept 14 CAD faces and both 0.8 mm through-holes. [Benchmarks and methodology](rust/mesh-mix-engine/PERF.md)
 - GitHub Actions runs Rust tests and core browser acceptance checks. It also independently re-imports downloaded STEP files with Open CASCADE. [Browser build workflow](https://github.com/deepanshuniwati/stl2step-browser/actions/workflows/web.yml)
-- [CAD verification cases](rust/mesh-mix-engine/PHASE4_VERIFY.md) · [Engine roadmap](rust/mesh-mix-engine/PHASE5.md) · [Research notes](rust/mesh-mix-engine/PHASE5_RESEARCH.md) · [Security reporting](SECURITY.md)
+- [Security reporting](SECURITY.md)
 
 </details>
 

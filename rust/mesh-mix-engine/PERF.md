@@ -33,8 +33,8 @@ codegen unit.
 | GPU preview Wasm | 427,252 B | **232,700 B** |
 | GPU preview, gzip | — | **97,157 B** |
 
-The size rows were re-measured after the STL2STEP Browser rename, the first
-Phase 5 blend-first gate, the SIMD128 build and the STL-units/STEP-validation
+The size rows were re-measured after the STL2STEP Browser rename, the
+bracket blend-first gate, the SIMD128 build and the STL-units/STEP-validation
 change (2026-12-11), after the dense genus 0/1 route and the judge
 far-point budget (2026-12-12), after the error-budget dense route with
 topology preservation, and again after dense planar reconstruction
@@ -125,7 +125,7 @@ It accepts rotated boxes too and rejects a dense box with a missing triangle.
 | Tube (13 faces) | 0.9 s | 2.2 s |
 | Wavy freeform (4 faces) | 26–32 s | 118 s |
 
-The first Phase 5 gate now runs the blend candidate before the general
+The bracket blend-first gate runs the blend candidate before the general
 recognizer for a measured bracket-like mesh; the browser bracket is 14–15 s
 instead of 55–59 s, and the general 487-face build is skipped. The gate is a
 triangle-count/fill proxy and should be refined with a dihedral/small-strip
@@ -256,6 +256,6 @@ work budget otherwise; the sphere judge itself takes ~5 s including the
    matters more than total size; the fast paths and the general path can be
    split.
 
-The blend-first gate that used to head this list shipped in Phase 5 M4
-(bracket 55–59 s → 14–15 s, same 44 faces and judge); the remaining gate work
-is replacing its triangle/fill proxy with a dihedral/small-strip signature.
+The blend-first gate reduced bracket conversion from 55–59 s to 14–15 s
+with the same 44 faces and judge result. The gate still uses a triangle-count
+and fill proxy.
