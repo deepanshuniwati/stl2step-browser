@@ -151,16 +151,16 @@ python -m pip install cadquery-ocp-novtk==7.9.3.1.1
 python web/tests/verify_step_import.py
 ```
 
-The full suite takes a few minutes. The bracket is about 15 s after the
-blend-first gate. `browser-bench.js` is the
-Phase 5 baseline harness; it is not part of the acceptance loop. WebGPU tests
-need a browser/GPU that supports WebGPU; the fallback test does not.
+The full suite takes a few minutes; the 50k wavy wall is still the longest
+single conversion. The bracket is about 15 s after the blend-first gate.
+`browser-bench.js` is the conversion benchmark harness, not part of the
+acceptance loop. The WebGPU tests require a browser and GPU with WebGPU
+support; the fallback test can run without WebGPU.
 
 The GitHub workflow runs the Rust tests, builds the Wasm, prepares fixtures
 and runs the core browser tests. On a public `main` branch it also deploys
-the app to GitHub Pages; on the current private repository the deploy job is
-skipped on push (Pages needs a public repository or a paid plan), and a
-manual workflow run on `main` is the redeploy path once Pages is enabled.
+the app to GitHub Pages (this repository is public; use a manual workflow
+run on `main` to redeploy).
 
 ## Performance
 
@@ -176,10 +176,6 @@ The current measurements are in
 - wavy spline revolution **113.72 → 52.43 s** in Chrome, four CAD faces and **93 MiB** less Wasm memory;
 - historical fixed-count dense bracket `hop.stl` **48 s** native / **75 s** browser: 1.05M → 12k
   triangles, 11,689 faceted faces, judge pass, 20.9 MB STEP.
-
-The complex-CAD phase results and known limits are in
-[`PHASE4.md`](../rust/mesh-mix-engine/PHASE4.md) and
-[`PHASE4_VERIFY.md`](../rust/mesh-mix-engine/PHASE4_VERIFY.md).
 
 ## Project layout
 

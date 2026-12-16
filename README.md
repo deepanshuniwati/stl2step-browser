@@ -6,6 +6,12 @@ Convert STL files to STEP for your CAD tools. Preview the mesh, check its size, 
 
 ![STL2STEP workspace showing an interactive preview of a flanged bushing](docs/images/browser-gpu-preview.png)
 
+## Why Rust and WebAssembly?
+
+The Rust geometry engine compiles to WebAssembly and runs in a browser worker. Your STL stays on your device, and you can keep rotating the preview while the engine reconstructs CAD faces, checks the result against the input mesh, and reads the exported STEP back for verification.
+
+The measured release build was **3.69 MB with gzip** for the conversion engine and **97 KB with gzip** for the optional GPU preview module. A smaller download uses less data and can get the engine ready sooner on a slow connection.
+
 ## Convert a file
 
 1. **Choose an STL** or drop it into the workspace. Select **Try sample flange** or **Try sample block** to see the full workflow.
@@ -64,7 +70,7 @@ Open **[http://127.0.0.1:8765/web/](http://127.0.0.1:8765/web/)** and try the sa
 - Dense planar parts can recover planar faces directly. Eligible meshes can also simplify into faceted solids within an error budget. On the documented 602,560-triangle plate, planar reconstruction kept 14 CAD faces and both 0.8 mm through-holes. [Benchmarks and methodology](rust/mesh-mix-engine/PERF.md)
 - For a full turn with planar ends, a cylindrical wall, and a smooth opposite wall, the engine can fit a spline meridian and export an editable surface of revolution. The fitted solid passes the same fidelity and STEP read-back checks.
 - GitHub Actions runs Rust tests and core browser acceptance checks. It also independently re-imports downloaded STEP files with Open CASCADE. [Browser build workflow](https://github.com/deepanshuniwati/stl2step-browser/actions/workflows/web.yml)
-- [CAD verification cases](rust/mesh-mix-engine/PHASE4_VERIFY.md) · [Engine roadmap](rust/mesh-mix-engine/PHASE5.md) · [Research notes](rust/mesh-mix-engine/PHASE5_RESEARCH.md) · [Security reporting](SECURITY.md)
+- [Security reporting](SECURITY.md)
 
 </details>
 
