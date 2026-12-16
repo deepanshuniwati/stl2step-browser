@@ -105,6 +105,24 @@ Releases are numbered `MAJOR.MINOR` (current version in [`VERSION`](VERSION),
 published as GitHub releases). Minor increments mark significant improvements
 merged to `main`; major increments mark breaking changes.
 
+### 1.3 — 2026-12-16: many-region meshes convert instead of timing out
+
+- **Many-region shortcut.** Meshes tessellated into thousands of tiny
+  regions (threaded screws are the motivating case: 17,864 triangles in
+  8,536 sharp-edge components / 8,444 recognizer regions) spent minutes
+  building thousands of tiny analytic faces and exceeded the browser
+  deadline in "recognising surfaces". When a sharp-edge component count
+  and the recognizer's own region count both confirm that shape, the
+  engine now takes the exact faceted build — still judged against the
+  original mesh and labelled faceted. Measured: screw STL native
+  **292 s → 6.0 s** and browser timeout (136 s) → **exported in 74 s**;
+  a 23,932-triangle machined part native 279 s → **6.8 s**, browser
+  **31.7 s**. Controls (bevel-gear loft, bracket blend, wavy spline
+  revolution) are unchanged. See [`PERF.md`](rust/mesh-mix-engine/PERF.md).
+- **Volume reuse widened.** The read-back tessellation volume shortcut now
+  also applies to faceted-fallback results, not only decimated ones
+  (screw volume step: 81.3 s → ~1 ms).
+
 ### 1.2 — 2026-12-16: reduced GPU preflight readback
 
 - **Workgroup-reduced preflight statistics.** The WebGPU compute pass now

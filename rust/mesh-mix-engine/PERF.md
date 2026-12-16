@@ -26,15 +26,15 @@ codegen unit.
 
 ## Wasm size and transfer
 
-The 2026-12-16 release build with GPU preflight reduction is
-9,844,391 B raw and 3,696,794 B gzip (the preceding spline-revolution bundle
-was 9,844,372 B / 3,696,765 B). The optional GPU bundle is 232,975 B raw
+The 2026-12-16 release build with the many-region shortcut is
+9,848,491 B raw and 3,698,047 B gzip (the preceding GPU-preflight bundle
+was 9,844,391 B / 3,696,794 B). The optional GPU bundle is 232,975 B raw
 and 97,148 B gzip.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **9,844,391 B** (−21.8%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,696,794 B** (−6.6%) |
+| Engine Wasm | 12,565,851 B | **9,848,491 B** (−21.6%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,698,047 B** (−6.6%) |
 | GPU preview Wasm | 427,252 B | **232,975 B** |
 | GPU preview, gzip | — | **97,148 B** |
 
@@ -43,8 +43,8 @@ bracket blend-first gate, the SIMD128 build and the STL-units/STEP-validation
 change (2026-12-11), after the dense genus 0/1 route and the judge
 far-point budget (2026-12-12), after the error-budget dense route with
 topology preservation, after dense planar reconstruction (2026-12-12), and
-again after GPU preflight workgroup reduction (2026-12-16: 9,844,391 B raw /
-3,696,794 B gzip);
+again after GPU preflight workgroup reduction, and after the many-region
+shortcut (2026-12-16: 9,848,491 B raw / 3,698,047 B gzip);
 the timing rows above are from the 2026-12-08 baseline.
 SIMD128 also made the optimized Wasm smaller (9,736,720 B vs 10,088,944 B
 non-SIMD) and the four slow browser cases 8–14% faster back-to-back: cam
@@ -124,6 +124,28 @@ closed STEP read-back triangulation. Simplification still accounted for
 Both target cases passed the two-way judge. Open CASCADE reopened all three
 outputs as valid solids, confirmed both openings, and checked the wavy wall
 and bore radii to 0.0005 mm across 24 sections in each build.
+
+### Many-region meshes (screw threads)
+
+General recognition spends minutes building thousands of tiny analytic
+faces on meshes tessellated into many small facets. A threaded screw
+(17,864 triangles, 8,444 recognizer regions, 8,536 sharp-edge components)
+took 195.9 s in recognition plus 81.3 s measuring volume on the resulting
+8,444-face shape natively, and the browser aborted it at its 136 s deadline
+in "recognising surfaces". Sweeps-off and patches-off profiles are
+identical, so the cost is the face build itself.
+
+When a sharp-edge component count (>4,000, joined across ≤1° edges) and
+the recognizer's own region count under conversion options (>2,000) both
+confirm that shape, conversion takes the exact faceted build instead and
+judges it against the original mesh. The read-back volume reuse now also
+applies to faceted-fallback results. Measured 2026-12-16:
+
+| Input | Before | After |
+|---|---|---|
+| ScrewGeneggnerator.stl, 17,864 triangles | native 292 s; browser timeout at 136 s | native **6.0 s**; browser exported in **74 s** (12,753 faceted faces, judge max 0.000014 mm, volume exact) |
+| Těleso1.stl, 23,932 triangles | native 279 s; browser timeout at 141.5 s | native **6.8 s**; browser exported in **32 s** (13,504 faceted faces, judge pass) |
+| Bevel gear / bracket / wavy wall (controls) | loft 12 faces / blend 44 / spline revolution 4 | unchanged (gate never reached) |
 
 ### Live preview verification
 
