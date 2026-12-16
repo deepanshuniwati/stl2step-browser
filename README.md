@@ -105,6 +105,20 @@ Releases are numbered `MAJOR.MINOR` (current version in [`VERSION`](VERSION),
 published as GitHub releases). Minor increments mark significant improvements
 merged to `main`; major increments mark breaking changes.
 
+### 1.2 — 2026-12-16: reduced GPU preflight readback
+
+- **Workgroup-reduced preflight statistics.** The WebGPU compute pass now
+  reduces each 64-triangle workgroup to one 16-byte record, so a
+  1.2-million-triangle input reads back about 0.30 MB of statistics instead
+  of 9.6 MB. Statistics are fetched asynchronously and conversion starts
+  after upload without waiting for them; the engine still verifies sphere
+  hints itself (now also requiring positive mesh volume).
+- **GPU edge-grouping benchmark (experimental).** A WGSL integer edge table
+  matched the CPU reference on every edge for the 524,800-triangle torus
+  (GPU 18.0 ms vs CPU 218.8 ms) and 1,000,000-triangle box (34.2 ms vs
+  595.8 ms), upload and read-back included. This benchmark is not yet used
+  by the converter. See [`PERF.md`](rust/mesh-mix-engine/PERF.md).
+
 ### 1.1 — 2026-12-16: faster dense conversion, spline revolutions
 
 - **Spline revolution fast path.** Full-turn parts with planar ends, a

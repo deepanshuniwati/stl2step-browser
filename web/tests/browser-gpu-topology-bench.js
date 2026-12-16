@@ -4,7 +4,8 @@ async (page) => {
   const origin = new URL(page.url()).origin;
   await page.goto(origin + "/web/");
   return await page.evaluate(async () => {
-    const adapter = await navigator.gpu?.requestAdapter({powerPreference: "high-performance"});
+    const adapter = await navigator.gpu?.requestAdapter({powerPreference: "high-performance"})
+      ?? await navigator.gpu?.requestAdapter();
     if (!adapter) throw new Error("WebGPU adapter unavailable");
     const device = await adapter.requestDevice();
     try {
