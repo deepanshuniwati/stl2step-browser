@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_futures::{JsFuture, future_to_promise};
 use web_sys::HtmlCanvasElement;
 use wgpu::util::DeviceExt;
 
@@ -53,19 +53,35 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
 
 const COMPUTE: &str = r#"
 @group(0) @binding(0) var<storage, read> positions: array<vec4<f32>>;
-@group(0) @binding(1) var<storage, read_write> stats: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read_write> stats: array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> parameters: vec4<f32>;
+var<workgroup> partial: array<vec4<f32>, 64>;
 
 @compute @workgroup_size(64)
-fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
+fn cs_main(@builtin(global_invocation_id) id: vec3<u32>,
+           @builtin(local_invocation_index) lane: u32,
+           @builtin(workgroup_id) group: vec3<u32>) {
     let triangle = id.x;
-    if (triangle >= arrayLength(&stats)) {
-        return;
+    var value = vec4<f32>(0.0);
+    if (triangle < arrayLength(&positions) / 3u) {
+        let a = positions[triangle * 3u].xyz;
+        let b = positions[triangle * 3u + 1u].xyz;
+        let c = positions[triangle * 3u + 2u].xyz;
+        let area = length(cross(b - a, c - a)) * 0.5;
+        value = vec4<f32>(area, dot(a, cross(b, c)) / 6.0,
+                          select(0.0, 1.0, area <= parameters.x), 0.0);
     }
-    let a = positions[triangle * 3u].xyz;
-    let b = positions[triangle * 3u + 1u].xyz;
-    let c = positions[triangle * 3u + 2u].xyz;
-    let crs = cross(b - a, c - a);
-    stats[triangle] = vec2<f32>(length(crs) * 0.5, dot(a, cross(b, c)) / 6.0);
+    partial[lane] = value;
+    workgroupBarrier();
+    for (var stride = 32u; stride > 0u; stride >>= 1u) {
+        if (lane < stride) {
+            partial[lane] += partial[lane + stride];
+        }
+        workgroupBarrier();
+    }
+    if (lane == 0u) {
+        stats[group.x] = partial[0];
+    }
 }
 "#;
 
@@ -407,6 +423,16 @@ pub async fn create_preview(canvas: HtmlCanvasElement) -> Result<GpuPreview, JsV
                 },
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
         ],
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -637,7 +663,7 @@ impl GpuPreview {
         self.frame()
     }
 
-    pub async fn analyze(&mut self) -> Result<String, JsValue> {
+    pub fn analyze(&self) -> Result<js_sys::Promise, JsValue> {
         let Some(buffer) = &self.vertex_buffer else {
             return Err(js_error("No mesh is loaded"));
         };
@@ -645,7 +671,25 @@ impl GpuPreview {
         if triangle_count == 0 {
             return Err(js_error("No triangles to analyze"));
         }
-        let output_size = u64::from(triangle_count) * 8;
+        let workgroups = triangle_count.div_ceil(64);
+        let limits = self.device.limits();
+        if workgroups > limits.max_compute_workgroups_per_dimension
+            || buffer.size() > u64::from(limits.max_storage_buffer_binding_size)
+        {
+            return Err(js_error("Mesh exceeds WebGPU compute limits"));
+        }
+        let output_size = u64::from(workgroups) * 16;
+        let scale = (self.bounds[3] - self.bounds[0])
+            .max(self.bounds[4] - self.bounds[1])
+            .max(self.bounds[5] - self.bounds[2])
+            .max(1e-6) as f64;
+        let parameters = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("preflight parameters"),
+                contents: bytemuck::cast_slice(&[(scale * scale * 1e-12) as f32, 0.0, 0.0, 0.0]),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
         let output = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("preflight stats"),
             size: output_size,
@@ -670,6 +714,10 @@ impl GpuPreview {
                     binding: 1,
                     resource: output.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: parameters.as_entire_binding(),
+                },
             ],
         });
         let mut encoder = self
@@ -684,7 +732,7 @@ impl GpuPreview {
             });
             pass.set_pipeline(&self.compute_pipeline);
             pass.set_bind_group(0, &bind, &[]);
-            pass.dispatch_workgroups((triangle_count + 63) / 64, 1, 1);
+            pass.dispatch_workgroups(workgroups, 1, 1);
         }
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_size);
         self.queue.submit(Some(encoder.finish()));
@@ -702,45 +750,46 @@ impl GpuPreview {
                 }
             });
         });
-        JsFuture::from(promise).await?;
-        let data = readback
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|error| js_error(format!("{error}")))?;
-        let stats: &[[f32; 2]] = bytemuck::cast_slice(&data);
-        let mut area = 0.0f64;
-        let mut volume = 0.0f64;
-        let mut degenerate = 0usize;
-        let scale = (self.bounds[3] - self.bounds[0])
-            .max(self.bounds[4] - self.bounds[1])
-            .max(self.bounds[5] - self.bounds[2])
-            .max(1e-6) as f64;
-        for &[triangle_area, triangle_volume] in stats {
-            area += triangle_area as f64;
-            volume += triangle_volume as f64;
-            if (triangle_area as f64) <= scale * scale * 1e-12 {
-                degenerate += 1;
+        let sphere = self.sphere;
+        let adapter = self.adapter.clone();
+        Ok(future_to_promise(async move {
+            JsFuture::from(promise).await?;
+            let data = readback
+                .slice(..)
+                .get_mapped_range()
+                .map_err(|error| js_error(format!("{error}")))?;
+            let stats: &[[f32; 4]] = bytemuck::cast_slice(&data);
+            let mut area = 0.0f64;
+            let mut volume = 0.0f64;
+            let mut degenerate = 0usize;
+            for &[triangle_area, triangle_volume, count, _] in stats {
+                area += triangle_area as f64;
+                volume += triangle_volume as f64;
+                degenerate += count as usize;
             }
-        }
-        drop(data);
-        readback.unmap();
-        Ok(serde_json::json!({
-            "triangles": triangle_count,
-            "area": area,
-            "volume": volume,
-            "degenerate": degenerate,
-            "hint": if volume > 0.0 {
-                self.sphere.map(|sphere| serde_json::json!({
-                    "kind": "sphere",
-                    "center": sphere.center,
-                    "radius": sphere.radius,
-                }))
-            } else {
-                None
-            },
-            "adapter": self.adapter,
-        })
-        .to_string())
+            drop(data);
+            readback.unmap();
+            Ok(JsValue::from_str(
+                &serde_json::json!({
+                    "triangles": triangle_count,
+                    "area": area,
+                    "volume": volume,
+                    "degenerate": degenerate,
+                    "readback_bytes": output_size,
+                    "hint": if volume > 0.0 {
+                        sphere.map(|sphere| serde_json::json!({
+                            "kind": "sphere",
+                            "center": sphere.center,
+                            "radius": sphere.radius,
+                        }))
+                    } else {
+                        None
+                    },
+                    "adapter": adapter,
+                })
+                .to_string(),
+            ))
+        }))
     }
 
     pub fn destroy(&mut self) {

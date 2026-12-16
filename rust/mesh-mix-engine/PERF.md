@@ -26,24 +26,25 @@ codegen unit.
 
 ## Wasm size and transfer
 
-The 2026-12-16 release build with spline revolution and dense volume reuse is
-9,844,372 B raw and 3,696,765 B gzip. The preceding local release bundle was
-9,832,854 B raw and 3,690,794 B gzip. The optional GPU bundle is 232,700 B raw
-and 97,157 B gzip.
+The 2026-12-16 release build with GPU preflight reduction is
+9,844,391 B raw and 3,696,794 B gzip (the preceding spline-revolution bundle
+was 9,844,372 B / 3,696,765 B). The optional GPU bundle is 232,975 B raw
+and 97,148 B gzip.
 
 | File | Before | After |
 |---|---:|---:|
-| Engine Wasm | 12,565,851 B | **9,831,211 B** (−21.8%) |
-| Engine Wasm, gzip -9 | 3,955,985 B | **3,690,309 B** (−6.7%) |
-| GPU preview Wasm | 427,252 B | **232,700 B** |
-| GPU preview, gzip | — | **97,157 B** |
+| Engine Wasm | 12,565,851 B | **9,844,391 B** (−21.8%) |
+| Engine Wasm, gzip -9 | 3,955,985 B | **3,696,794 B** (−6.6%) |
+| GPU preview Wasm | 427,252 B | **232,975 B** |
+| GPU preview, gzip | — | **97,148 B** |
 
 The size rows were re-measured after the STL2STEP Browser rename, the
 bracket blend-first gate, the SIMD128 build and the STL-units/STEP-validation
 change (2026-12-11), after the dense genus 0/1 route and the judge
 far-point budget (2026-12-12), after the error-budget dense route with
-topology preservation, and again after dense planar reconstruction
-(2026-12-12: 9,831,211 B raw / 3,690,309 B gzip);
+topology preservation, after dense planar reconstruction (2026-12-12), and
+again after GPU preflight workgroup reduction (2026-12-16: 9,844,391 B raw /
+3,696,794 B gzip);
 the timing rows above are from the 2026-12-08 baseline.
 SIMD128 also made the optimized Wasm smaller (9,736,720 B vs 10,088,944 B
 non-SIMD) and the four slow browser cases 8–14% faster back-to-back: cam
@@ -71,6 +72,36 @@ present, `.wasm.br`. `web/serve.py` chooses `.br`/`.gz` from
 a revalidating cache header. A production static host should do the same.
 
 ## Conversion runtime
+
+### GPU preflight and edge grouping experiment
+
+The preview preflight reduces 64 triangles to one 16-byte record. A
+1.2-million-triangle input therefore needs about 0.30 MB of statistics
+read-back, compared with 9.6 MB with per-triangle records. The conversion
+worker can start after upload without waiting for those statistics. The
+geometry engine still verifies sphere hints and computes its own volume.
+
+Single Chrome runs of `web/tests/browser-gpu-topology-bench.js` compared a
+WGSL integer edge table with a JavaScript `Map` reference. Both used the same
+exact-indexed binary STL. GPU time includes allocation, upload, dispatch and
+read-back. The indexing pass and GPU pipeline setup were timed separately or
+excluded. The browser reported a non-fallback adapter.
+
+| Input | Shared indexing | CPU edge grouping | GPU edge grouping | Explicit GPU buffers |
+|---|---:|---:|---:|---:|
+| Lumpy torus, 524,800 triangles | 317.1 ms | 218.8 ms | 18.0 ms | 44.0 MiB |
+| Dense box, 1,000,000 triangles | 585.4 ms | 595.8 ms | 34.2 ms | 84.7 MiB |
+
+Every representative edge, incidence count and orientation balance matched.
+This experiment compares against the JavaScript reference and has yet to
+measure production Rust topology time or STEP conversion speed. The GPU
+table is used by the benchmark only.
+
+An exploratory native `profile --only regions` run on the 50,820-triangle
+wavy wall took 38.60 s with one thread and 22.92 s with four, returning the
+same four regions and faces. This measures the general region pipeline
+on a workstation also running browser checks. A browser thread pool and
+its effect on spline-path fidelity still need their own measurements.
 
 ### Dense faceted volume and spline revolution
 

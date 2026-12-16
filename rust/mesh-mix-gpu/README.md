@@ -13,13 +13,19 @@ This crate is separate from `mesh-mix-engine` on purpose:
 - Parses binary or ASCII STL into GPU vertex data.
 - Renders a flat-shaded preview with a camera uniform and depth buffer.
 - Runs a WGSL compute pass over every triangle to total mesh area, signed
-  volume and degenerate triangles.
+  volume and degenerate triangles. Each workgroup returns one summary so
+  conversion can overlap the preview statistics read-back.
 - Falls back cleanly: `create_preview` returns a rejected promise if WebGPU is
   unavailable, and the page hides the canvas.
 
 The GPU preflight reports the **STL mesh** volume, not the reconstructed B-rep
 volume. The two differ slightly because the B-rep is exact and the mesh is
 faceted.
+
+The optional `web/tests/browser-gpu-topology-bench.js` compares GPU edge
+grouping against a CPU reference on the generated dense block and lumpy
+torus. Prepare the fixtures, start the local server, then run it with the
+Playwright CLI. See the [benchmark results](../mesh-mix-engine/PERF.md).
 
 ## Build
 
