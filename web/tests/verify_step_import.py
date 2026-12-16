@@ -10,7 +10,7 @@ from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepGProp import BRepGProp
-from OCP.GeomAbs import GeomAbs_Cylinder
+from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_SurfaceOfRevolution
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
@@ -83,6 +83,34 @@ def check_through_holes(solid, centres, z_bounds, material_points, *, clearance=
     print(f"Confirmed {len(centres)} unobstructed through-hole(s) and surrounding material.")
 
 
+def check_wavy_step(path):
+    # The generated wall has radius 10 + 1.5*sin(pi*z/3), a 3 mm bore
+    # and a 12 mm height. Integrating its annular sections gives the volume.
+    volume = math.pi * 12 * (10**2 + 1.5**2 / 2 - 3**2)
+    solid = check_step(path, (23, 23, 12), volume, 1, volume_tol=5e-5)
+    surfaces = []
+    faces = TopExp_Explorer(solid, TopAbs_FACE)
+    while faces.More():
+        face = TopoDS.Face_s(faces.Current())
+        surfaces.append(BRepAdaptor_Surface(face).GetType())
+        faces.Next()
+    if len(surfaces) != 4 or surfaces.count(GeomAbs_Plane) != 2 or surfaces.count(GeomAbs_SurfaceOfRevolution) != 1:
+        raise ValueError(f"{path}: expected two planes, one cylinder and one spline revolution, got {surfaces}")
+    check_through_holes(solid, [(0, 0)], (-1, 13), [(4, 0, 6)], clearance=2.99)
+    section = IntCurvesFace_ShapeIntersector()
+    section.Load(solid, 1e-6)
+    for index in range(24):
+        z = 0.275 + index * 0.5
+        section.Perform(gp_Lin(gp_Pnt(0, 0, z), gp_Dir(1, 0, 0)), 0, 13)
+        expected = [3.0, 10.0 + 1.5 * math.sin(math.pi * z / 3)]
+        actual = sorted(section.WParameter(i) for i in range(1, section.NbPnt() + 1))
+        if not section.IsDone() or len(actual) != 2 or any(
+            abs(got - want) > 0.0005 for got, want in zip(actual, expected)
+        ):
+            raise ValueError(f"{path}: radii at z={z} mm were {actual}, expected {expected}")
+    print("Confirmed the wavy wall and bore to 0.0005 mm at 24 cross-sections.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", nargs="?", type=Path, default=Path("output/playwright"))
@@ -101,6 +129,7 @@ def main():
     offsets = [(-0.45, 0), (0.45, 0), (0, -0.45), (0, 0.45)]
     material = [(x + dx, y + dy, 1) for x, y in centres for dx, dy in offsets]
     check_through_holes(plate, centres, (-1, 3), material, clearance=0.35)
+    check_wavy_step(args.directory / "browser-judge-wavy.step")
 
 
 if __name__ == "__main__":

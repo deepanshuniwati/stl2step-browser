@@ -63,7 +63,7 @@ only serves application and Wasm files with GET requests. `web/serve.py`
 serves `mesh_mix_engine_bg.wasm.gz` with `Content-Encoding: gzip` when the
 browser accepts it and revalidates the Wasm on each load. A production static
 host should enable gzip or brotli for `.wasm`; the uncompressed file is about
-9.83 MB, the gzip copy about 3.69 MB.
+9.84 MB, the gzip copy about 3.70 MB.
 
 Drop an STL on the upload area or open the file picker. The lightweight preview
 appears before conversion and works without WebGPU. Drag or use arrow keys to
@@ -135,42 +135,45 @@ npx.cmd playwright-cli -s=browser run-code --filename web/tests/browser-cad-comp
 | `browser-sweeps.js` | Extrusion and stepped revolution, axis-aligned and rotated |
 | `browser-cad-complex.js` | Gear, plate, mixed boolean, chamfered cross holes, tapered loft, bracket fillet network, bevel gear, tube and cam |
 | `browser-judge.js` | Block, bushing and coarse plate judge verdicts |
-| `browser-judge-wavy.js` | 50,820-triangle freeform wall |
+| `browser-judge-wavy.js` | 50,820-triangle wall, four-face spline revolution, and fidelity |
 | `browser-rust-all.js` | Engine-only worker run over seven fixtures |
 | `browser-rust-recovery.js` | Timeout/cancel recovery and a dense block |
 | `browser-bracket.js` | The 44-face bracket blend-first regression case |
 
-CI imports six browser-downloaded STEP files with Open CASCADE. It checks solid
-validity, physical dimensions, volume, cylindrical surfaces and clear paths
-through the dense torus and thin plate. To repeat that check after running the
-browser flow, complex CAD and dense suites, install the test-only package and run:
+CI imports seven browser-downloaded STEP files with Open CASCADE. It checks solid
+validity, physical dimensions, volume, the wavy wall's surface of revolution,
+and clearance through the torus, thin plate and wavy bore. To repeat that check
+after running the browser flow, complex CAD, dense and wavy suites, install the
+test-only package and run:
 
 ```powershell
 python -m pip install cadquery-ocp-novtk==7.9.3.1.1
 python web/tests/verify_step_import.py
 ```
 
-The full suite takes a few minutes; the 50k wavy wall is the longest case. The
-bracket is now about 15 s after the blend-first gate. `browser-bench.js` is the
-conversion benchmark harness. The WebGPU tests require a browser and GPU
-with WebGPU support. The fallback test can run without WebGPU.
+The full suite takes a few minutes; the 50k wavy wall is still the longest
+single conversion. The bracket is about 15 s after the blend-first gate.
+`browser-bench.js` is the conversion benchmark harness, not part of the
+acceptance loop. The WebGPU tests require a browser and GPU with WebGPU
+support; the fallback test can run without WebGPU.
 
 The GitHub workflow runs the Rust tests, builds the Wasm, prepares fixtures
 and runs the core browser tests. On a public `main` branch it also deploys
-the app to GitHub Pages; on the current private repository the deploy job is
-skipped on push (Pages needs a public repository or a paid plan), and a
-manual workflow run on `main` is the redeploy path once Pages is enabled.
+the app to GitHub Pages (this repository is public; use a manual workflow
+run on `main` to redeploy).
 
 ## Performance
 
 The current measurements are in
 [`PERF.md`](../rust/mesh-mix-engine/PERF.md):
 
-- engine Wasm **9.83 MB** raw / **3.69 MB gzip** (SIMD128); GPU preview **0.23 MB**;
+- engine Wasm **9.84 MB** raw / **3.70 MB gzip** (SIMD128); GPU preview **0.23 MB**;
 - incremental library build **14 s** (was 110 s with native bins);
 - fast-profile rebuild **4.9 s**;
 - cam **4.9 s** native / **8.8 s** browser, 4 faces;
 - 1M dense block **0.94 s** native / **2.38 s** browser, 6 faces;
+- dense lumpy torus **48.02 → 38.06 s** in Chrome with the same faceted STEP;
+- wavy spline revolution **113.72 → 52.43 s** in Chrome, four CAD faces and **93 MiB** less Wasm memory;
 - historical fixed-count dense bracket `hop.stl` **48 s** native / **75 s** browser: 1.05M → 12k
   triangles, 11,689 faceted faces, judge pass, 20.9 MB STEP.
 

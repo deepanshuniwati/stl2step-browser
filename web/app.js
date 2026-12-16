@@ -1,5 +1,5 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=47";
-import {createMeshViewer, sampleTriangles} from "./mesh-preview.js?v=47";
+import {setupGpuPreview} from "./gpu-preview.js?v=48";
+import {createMeshViewer, sampleTriangles} from "./mesh-preview.js?v=48";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -257,11 +257,14 @@ function showRustResult(data) {
     decimationWarning ? "The simplification did not meet its error budget." : "",
     hasResultPreview ? "" : "STEP preview is unavailable for this result.",
   ].filter(Boolean).join(" ");
-  const hintNote = report.fast_path
-    ? (report.fast_path === "sphere"
-      ? " · exact sphere from GPU hint"
-      : ` · exact ${report.fast_path} fast path`)
-    : "";
+  let hintNote = "";
+  if (report.fast_path === "sphere") {
+    hintNote = " · exact sphere from GPU hint";
+  } else if (report.fast_path === "spline_revolution") {
+    hintNote = " · fitted spline revolution";
+  } else if (report.fast_path) {
+    hintNote = ` · exact ${report.fast_path} fast path`;
+  }
   const resultLabel = document.createElement("strong");
   resultLabel.textContent = label;
   setStatus(` · ${faceSummary(report)}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³${hintNote}.` +
@@ -299,7 +302,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=47");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=48");
   if (token !== runToken) throw new Error("Cancelled.");
   const engine = takeIdleEngine();
   rustEngine = engine;
@@ -375,7 +378,7 @@ async function inspectFile(file) {
     const bytes = await file.arrayBuffer();
     if (inspection !== request) return;
     showMesh(bytes, "Input mesh");
-    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=47");
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=48");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
     request.engine = engine;
