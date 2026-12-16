@@ -238,9 +238,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5692192c9f84bca34211d09bc5705a8f070833ccf4b62f68759119a3aee3686a"
+checksum = "ae203c522dd5c8577ef4656d2c0778f98daf95ade49d4288bca0f661b7097e90"
 dependencies = [
  "ogeom-algo",
  "ogeom-bool",
@@ -262,9 +262,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-algo"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e607b0257ac2c2de58cf986a2c843d9a75b930b563b7d30875af0b9dd2e3581d"
+checksum = "6b7bccf329c4f7846b8fa193734217a87705ffa0acda1feac6093e687affaa7a"
 dependencies = [
  "nalgebra",
  "ogeom-core",
@@ -279,9 +279,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-bool"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6aeadb98f88addd69f3b02cf8daf78389c21c94d0245c721d96cb54f9fab436"
+checksum = "13062658119a4353737eb3b8fbfe35f6278d8377f07ec8479e20cf1033a4b16c"
 dependencies = [
  "ogeom-algo",
  "ogeom-core",
@@ -295,9 +295,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-core"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ab20490ccabd0f67835d80752f0aaf380850173ee7f9f05256e8df089c35c95"
+checksum = "37081cf450b7276b99f039ed897acb23bc8357e2e916a3599e275863c6a8c311"
 dependencies = [
  "foldhash",
  "hashbrown",
@@ -309,9 +309,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-doc"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fa7036470d1361dbc3023b04a283104583ef689dfdf3bd85e024779cc182546"
+checksum = "a5a8a8575f27d974d95441bbc2e9577a7de1d698cd674690309a6f05b3396e92"
 dependencies = [
  "ogeom-core",
  "ogeom-geom",
@@ -321,9 +321,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-fillet"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74137d6ed2a83521beb04a7e01db7de30e59dbb6994758cfab215b03f633b8d6"
+checksum = "c5fbee3b9cbdd0756e484b3dd1aa385be11920926c95450dc5bf8967512e610b"
 dependencies = [
  "ogeom-algo",
  "ogeom-bool",
@@ -339,9 +339,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-fit"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef09c0f9020091ae17fde14ff0bb1c68ae3797785ddea1457b2cad41edd0d066"
+checksum = "20cdf44f2f790caa71957dae1fa4190852380356d727ba5ffed4a0fc9c9fe840"
 dependencies = [
  "nalgebra",
  "ogeom-algo",
@@ -355,9 +355,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-geom"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a5d84f5ff359bc6f874d69e91a421a5859ac1ad5a4970c625f8c7ad1a2cae78"
+checksum = "2c0929b84cc1e2792de7ec558d7c88d52afa3849e4cdeedc4d6e9c0931df013f"
 dependencies = [
  "nalgebra",
  "ogeom-core",
@@ -367,9 +367,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-heal"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ebb640f2967d39349e0dd0a13f937c04f632e5144340ddd2d176847152e184e"
+checksum = "01f2d25287dd0c41ee45702ff65d91c335304fe76c78c432446983cf4943be8f"
 dependencies = [
  "nalgebra",
  "ogeom-algo",
@@ -383,9 +383,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-hlr"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86e3d21fe47dd42d047eeb01636e2c72d1cc63d5596b32de517f12366ed15f94"
+checksum = "4d817c34a9a3b073a379d2a88c6f318a183a788d00342305c4d6c057c7535123"
 dependencies = [
  "ogeom-algo",
  "ogeom-bool",
@@ -399,9 +399,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-intersect"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5fde12e0948eb908290e24825fc29968e1df7440ac60c72fb399ff4579df982"
+checksum = "b01377c4d47d820fcaa91ba6068bc9cace106fa0254411ac85d3342f8787c2e4"
 dependencies = [
  "nalgebra",
  "ogeom-core",
@@ -412,9 +412,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-io"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f2abfdbe8cc328d8b04905d3f0beef6f0fcc7a8f20b306fa23515933951383b"
+checksum = "7c4faeb651d8138cb3f5d4f9cfaecca28ac33aeb531906837a805b8ee1c5cc05"
 dependencies = [
  "ogeom-algo",
  "ogeom-bool",
@@ -430,9 +430,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-math"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03a10e00c722a352dc22a325c66b22c57ac54fb35a2948051f75dabde6b84e7b"
+checksum = "2a925ce8d07a0903448af177073d906c396a406a560dcbfc566e3da16b0e9b2e"
 dependencies = [
  "nalgebra",
  "ogeom-core",
@@ -441,9 +441,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-mesh"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4584ff5e5bd9e79acc5a806787e8af8d29025491339c5576861f13b586d568d4"
+checksum = "c8ee4f2b63a4161128278cb1881ea6dbeca46fe7c0eade915a434bf2d114bee4"
 dependencies = [
  "ogeom-core",
  "ogeom-geom",
@@ -454,9 +454,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-offset"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a4d24392b18e090b8f0d53aac26c9ae894770fc351fb3aaf3e17a8b9b9da749"
+checksum = "482ee28fe2732cd31213feaf434865969a0999f6c334a7f57fce321e5d69a55b"
 dependencies = [
  "ogeom-algo",
  "ogeom-bool",
@@ -472,9 +472,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-recon"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e76c0cdcc14e8f6e9d1ed68d1f2ad291a7658fefa6698c13ce177887d47fa06f"
+checksum = "0190fbbb1d59447fd5d07c719778b7caccfa4a0cf28ee0a15b2459672183a3a1"
 dependencies = [
  "nalgebra",
  "ogeom-algo",
@@ -491,9 +491,9 @@ dependencies = [
 
 [[package]]
 name = "ogeom-topo"
-version = "0.23.5"
+version = "0.24.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "777130ba0afa4615121e0d18d16fd73f762d6dd2ad076ad9014b747b537fe685"
+checksum = "a76efc25586db4ca506024c79ec1cd6ead926f5e5c3d685329df9935817adbf6"
 dependencies = [
  "ogeom-core",
  "ogeom-geom",
