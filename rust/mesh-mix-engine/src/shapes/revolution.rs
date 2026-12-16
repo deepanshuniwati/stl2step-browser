@@ -3,10 +3,10 @@
 //! The detector never assumes a profile: it finds the axis, projects every
 //! vertex onto the meridian half-plane, joins the projected points by the
 //! triangles that span them, and reads the profile off that graph. A mesh is
-//! accepted only when every triangle lies on one straight meridian segment,
-//! every profile corner appears all the way round, and the solid the profile
-//! revolves to matches the mesh's own volume. Anything else — a primitive,
-//! a box, a partial turn, a noisy surface — leaves the fast path.
+//! accepted only when its meridian accounts for every triangle, the profile
+//! is sampled all the way round, and the revolved solid matches the mesh.
+//! Straight profiles produce analytic faces. A tube with planar ends, a
+//! cylindrical wall and a smooth opposite wall can use a spline meridian.
 //!
 //! The profile is built as a planar face and revolved a full turn with
 //! `ogeom`, so a stepped shaft becomes a handful of exact planes and
@@ -18,13 +18,16 @@
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
-use ogeom::algo::{MeshSolid, make_face, make_polygon, make_revolution, volume_properties};
+use ogeom::algo::{
+    MeshSolid, make_edge, make_face, make_polygon, make_revolution, make_wire_welded,
+    volume_properties,
+};
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
-use ogeom::geom::{PlaneSurface, SurfaceGeometry};
+use ogeom::geom::{BSplineCurve, Curve, Curve3d, LineCurve, PlaneSurface, SurfaceGeometry};
 use ogeom::math::{Axis, Direction, Frame, Plane, Point, Vector};
 use ogeom::mesh::Deflection;
-use ogeom::topo::{ShapeType, Triangulation, explore_unique};
+use ogeom::topo::{Model, Shape, ShapeType, Triangulation, explore_unique};
 
 use super::{ShapeKind, wrap};
 
@@ -386,8 +389,79 @@ struct Profile {
     /// reversed and its heights negated: the same world geometry, but with
     /// cone half angles STEP and OpenCascade can carry.
     flip: bool,
+    spline: Option<SplineTube>,
     clusters: Vec<ProfileCluster>,
     vertex_cluster: Vec<usize>,
+}
+
+struct SplineTube {
+    wall: Vec<Vec2>,
+    cylinder_radius: f64,
+}
+
+impl SplineTube {
+    fn wire(
+        &self,
+        model: &mut Model,
+        origin: Point,
+        axial: Vector,
+        radial: Vector,
+        linear: f64,
+        tol: Tolerances,
+    ) -> Option<Shape> {
+        let world = |p: Point| origin + radial * p.x + axial * p.z;
+        let samples: Vec<_> = self
+            .wall
+            .iter()
+            .map(|&[r, z]| Point::new(r, 0.0, z))
+            .collect();
+        let heights: Vec<_> = samples.iter().map(|p| p.z).collect();
+        let fit =
+            ogeom::geom::fit::fit_points_at(&heights, &samples, 3, linear * 0.125, tol).ok()?;
+        if !fit.met {
+            return None;
+        }
+        let controls = fit.curve.control_points();
+        let first = *samples.first()?;
+        let last = *samples.last()?;
+        let side = (first.x - self.cylinder_radius).signum();
+        if controls.len() > 64
+            || controls.iter().any(|p| {
+                p.point().x <= linear || (p.point().x - self.cylinder_radius) * side <= linear
+            })
+            || controls
+                .windows(2)
+                .any(|pair| pair[0].point().z >= pair[1].point().z)
+        {
+            return None;
+        }
+        let curve = Curve::from(
+            BSplineCurve::new(
+                fit.curve.knots().clone(),
+                controls.iter().map(|p| world(p.point())).collect(),
+                tol,
+            )
+            .ok()?,
+        );
+        let domain = curve.domain();
+        let mut edges = vec![make_edge(model, curve, domain, tol).ok()?.shape];
+        let ends = [
+            last,
+            Point::new(self.cylinder_radius, 0.0, last.z),
+            Point::new(self.cylinder_radius, 0.0, first.z),
+            first,
+        ];
+        for pair in ends.windows(2) {
+            let curve = Curve::Line(LineCurve::segment(world(pair[0]), world(pair[1]), tol).ok()?);
+            let domain = curve.domain();
+            edges.push(make_edge(model, curve, domain, tol).ok()?.shape);
+        }
+        Some(
+            make_wire_welded(model, &edges, tol.confusion(), tol)
+                .ok()?
+                .shape,
+        )
+    }
 }
 
 impl ProfileCluster {
@@ -441,12 +515,35 @@ fn profile_about(
     }
     let adjacency = profile_graph(mesh, &clusters, &vertex_cluster, linear)?;
     let path = walk_profile(&adjacency)?;
-    let path = simplify_path(
-        &path,
-        &clusters,
-        cluster_tol,
-        adjacency.iter().all(|n| n.len() == 2),
-    );
+    let closed = adjacency.iter().all(|neighbours| neighbours.len() == 2);
+    if closed && let Some(spline) = spline_tube(&path, &clusters, linear) {
+        let points: Vec<_> = path.iter().map(|&id| clusters[id].point()).collect();
+        let volume = pappus_volume(&points);
+        if (LEAST_VOLUME_SHARE..=MOST_VOLUME_SHARE).contains(&(mesh_volume / volume)) {
+            // Check the original positions against their rings, as the spline
+            // is fitted to all ring centres rather than every azimuth copy.
+            let rings_match = mesh.positions.iter().zip(&vertex_cluster).all(|(&p, &id)| {
+                let (r, z, _) = profile_coordinates(p, origin, axis, x, y);
+                squared([r, z], clusters[id].point()) <= (linear * 0.5).powi(2)
+            });
+            if rings_match {
+                return Some(Profile {
+                    axis,
+                    origin,
+                    x,
+                    points: Vec::new(),
+                    volume,
+                    swept_faces: 4,
+                    curved_faces: 2,
+                    flip: false,
+                    spline: Some(spline),
+                    clusters,
+                    vertex_cluster,
+                });
+            }
+        }
+    }
+    let path = simplify_path(&path, &clusters, cluster_tol, closed);
     if path.len() > MOST_CORNERS {
         return None;
     }
@@ -539,8 +636,100 @@ fn profile_about(
         swept_faces,
         curved_faces,
         flip,
+        spline: None,
         clusters,
         vertex_cluster,
+    })
+}
+
+/// Read two planar ends and two axially monotone walls from a closed meridian.
+/// The straight wall must be a cylinder. Its radius also bounds the spline
+/// control polygon, so the two revolved walls cannot cross.
+fn spline_tube(path: &[usize], clusters: &[ProfileCluster], linear: f64) -> Option<SplineTube> {
+    // Bound the work of fitting and verifying a single smooth profile.
+    if !(12..=512).contains(&path.len()) {
+        return None;
+    }
+    let points: Vec<_> = path.iter().map(|&id| clusters[id].point()).collect();
+    let low = points.iter().map(|p| p[1]).reduce(f64::min)?;
+    let high = points.iter().map(|p| p[1]).reduce(f64::max)?;
+    if high - low <= 2.0 * linear || points.iter().any(|p| p[0] <= linear) {
+        return None;
+    }
+    let count = points.len();
+    let cap_edge = |index: usize| {
+        let a = points[index][1];
+        let b = points[(index + 1) % count][1];
+        a.max(b) <= low + linear || a.min(b) >= high - linear
+    };
+    let corners: Vec<_> = (0..count)
+        .filter(|&i| cap_edge(i) != cap_edge((i + count - 1) % count))
+        .collect();
+    if corners.len() != 4 {
+        return None;
+    }
+
+    let mut cylinder_radius = None;
+    let mut wall = None;
+    for i in 0..corners.len() {
+        let start = corners[i];
+        let end = corners[(i + 1) % corners.len()];
+        let mut run: Vec<_> = points
+            .iter()
+            .copied()
+            .cycle()
+            .skip(start)
+            .take((end + count - start) % count + 1)
+            .collect();
+        if cap_edge(start) {
+            let [a, b] = [run.first()?[0], run.last()?[0]];
+            if run.iter().any(|p| p[0] < a.min(b) || p[0] > a.max(b)) {
+                return None;
+            }
+            continue;
+        }
+        if run.first()?[1] > run.last()?[1] {
+            run.reverse();
+        }
+        if run[0][1] > low + linear
+            || run.last()?[1] < high - linear
+            || run.windows(2).any(|pair| pair[0][1] >= pair[1][1])
+        {
+            return None;
+        }
+        let first = run[0];
+        let last = *run.last()?;
+        let radius = (first[0] + last[0]) * 0.5;
+        if run.iter().all(|p| (p[0] - radius).abs() <= linear * 0.5) {
+            cylinder_radius = Some(radius);
+        } else {
+            // A straight sloped wall belongs to analytic cone recognition.
+            if run.len() < 8
+                || run
+                    .iter()
+                    .all(|&p| point_line_distance(p, first, last) <= linear)
+                || run.windows(3).any(|points| {
+                    let a = sub2(points[1], points[0]);
+                    let b = sub2(points[2], points[1]);
+                    // A sharp crease needs its own CAD edge.
+                    a[0] * b[0] + a[1] * b[1] < 0.94 * a[0].hypot(a[1]) * b[0].hypot(b[1])
+                })
+            {
+                return None;
+            }
+            run[0][1] = low;
+            run.last_mut()?[1] = high;
+            wall = Some(run);
+        }
+    }
+    let wall = wall?;
+    let cylinder_radius = cylinder_radius?;
+    // Check every ring, including those inside the smooth wall.
+    let owners: Vec<_> = path.iter().copied().map(Some).collect();
+    check_coverage(clusters, &owners, linear)?;
+    Some(SplineTube {
+        wall,
+        cylinder_radius,
     })
 }
 
@@ -1303,9 +1492,20 @@ fn build_and_verify(
         .iter()
         .map(|point| origin + axis_vector * (point[1] * height_sign) + x_vector * point[0])
         .collect();
-    let wire = make_polygon(document.model_mut(), &points, true, tol)
-        .ok()?
-        .shape;
+    let wire = if let Some(spline) = &profile.spline {
+        spline.wire(
+            document.model_mut(),
+            origin,
+            axis_vector,
+            x_vector,
+            linear,
+            tol,
+        )?
+    } else {
+        make_polygon(document.model_mut(), &points, true, tol)
+            .ok()?
+            .shape
+    };
     let face = make_face(document.model_mut(), surface, &[wire], tol)
         .ok()?
         .shape;
@@ -1326,7 +1526,10 @@ fn build_and_verify(
     if !properties.mass.is_finite() || properties.mass <= 0.0 {
         return None;
     }
-    if (properties.mass - profile.volume).abs() > profile.volume * 1e-6 {
+    // The polyline integral is exact for straight segments. For a spline it
+    // approximates the swept volume between the observed rings.
+    let volume_share = if profile.spline.is_some() { 1e-3 } else { 1e-6 };
+    if (properties.mass - profile.volume).abs() > profile.volume * volume_share {
         return None;
     }
 
@@ -1353,7 +1556,12 @@ fn build_and_verify(
         built_faces.len(),
         curved,
     );
-    Some(("revolution", document, solid))
+    let kind = if profile.spline.is_some() {
+        "spline_revolution"
+    } else {
+        "revolution"
+    };
+    Some((kind, document, solid))
 }
 
 /// Every triangle must lie on the surface of the profile it was read into:
@@ -1784,6 +1992,42 @@ mod tests {
         rotate_and_translate(&mut mesh);
         quantize(&mut mesh);
         accepted(&mesh);
+    }
+
+    fn wavy_mesh() -> Triangulation {
+        ogeom::io::stl::read(
+            include_bytes!("../../../../web/tests/fixtures/output/playwright/wavy.stl"),
+            tolerance(),
+        )
+        .expect("the wavy wall fixture parses")
+    }
+
+    #[test]
+    fn rotated_spline_wall_with_changed_radii_keeps_four_faces() {
+        let mut mesh = wavy_mesh();
+        for position in &mut mesh.positions {
+            position.x *= 1.15;
+            position.y *= 1.15;
+        }
+        rotate_and_translate(&mut mesh);
+        quantize(&mut mesh);
+        let (kind, _, solid) = detect(&mesh, tolerance()).expect("spline wall is recognised");
+        assert_eq!(kind, "spline_revolution");
+        assert!(solid.closed);
+        assert_eq!(solid.report.faces, 4);
+        assert_eq!(solid.report.curved_faces, 2);
+    }
+
+    #[test]
+    fn a_spline_wall_with_a_local_bump_is_rejected() {
+        let mut mesh = wavy_mesh();
+        let position = mesh
+            .positions
+            .iter_mut()
+            .find(|p| p.z > 4.0 && p.z < 8.0 && p.x > 8.0)
+            .expect("an outer wall point");
+        position.x += 0.05;
+        assert!(detect(&mesh, tolerance()).is_none());
     }
 
     #[test]

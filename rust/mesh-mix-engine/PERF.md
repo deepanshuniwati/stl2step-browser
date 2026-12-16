@@ -26,6 +26,11 @@ codegen unit.
 
 ## Wasm size and transfer
 
+The 2026-12-16 release build with spline revolution and dense volume reuse is
+9,844,372 B raw and 3,696,765 B gzip. The preceding local release bundle was
+9,832,854 B raw and 3,690,794 B gzip. The optional GPU bundle is 232,700 B raw
+and 97,157 B gzip.
+
 | File | Before | After |
 |---|---:|---:|
 | Engine Wasm | 12,565,851 B | **9,831,211 B** (−21.8%) |
@@ -66,6 +71,28 @@ present, `.wasm.br`. `web/serve.py` chooses `.br`/`.gz` from
 a revalidating cache header. A production static host should do the same.
 
 ## Conversion runtime
+
+### Dense faceted volume and spline revolution
+
+Paired single runs on Windows in Chrome 158 on 2026-12-16 used the
+optimized release Wasm from `54ab274` and the optimized release build with
+both changes. Time runs from clicking Convert to saving the downloaded STEP.
+Memory is the fresh worker's Wasm linear-memory capacity at completion, in
+MiB. It excludes the browser's other allocations.
+
+| Input | Before | After | Wasm memory before → after | STEP |
+|---|---:|---:|---:|---|
+| Lumpy torus, 524,800 triangles | 48.02 s | 38.06 s | 423.1 → 423.1 MiB | Identical export, 17,309 planar faces |
+| Wavy wall, 50,820 triangles | 113.72 s | 52.43 s | 958.9 → 865.9 MiB | Two planes, one cylinder and one spline revolution |
+| Dense box, 1,000,000 triangles (control) | 2.79 s | 3.57 s | 510.3 → 510.3 MiB | Identical export, six planes |
+
+The torus volume calculation fell from 6,947.6 ms to 2.0 ms by reusing the
+closed STEP read-back triangulation. Simplification still accounted for
+25.93 s of engine time. The wavy wall spent 0.83 s in recognition, down from
+99.44 s, and 50.67 s in fidelity checks, including the normal finer recheck.
+Both target cases passed the two-way judge. Open CASCADE reopened all three
+outputs as valid solids, confirmed both openings, and checked the wavy wall
+and bore radii to 0.0005 mm across 24 sections in each build.
 
 ### Live preview verification
 
@@ -123,7 +150,7 @@ It accepts rotated boxes too and rejects a dense box with a missing triangle.
 | Bracket fillet network (44 faces) | 13.9 s | **14–15 s** (blend-first; 55–59 s before the gate) |
 | Bevel gear (12 faces) | 8.1 s | 12–13 s |
 | Tube (13 faces) | 0.9 s | 2.2 s |
-| Wavy freeform (4 faces) | 26–32 s | 118 s |
+| Wavy freeform (4 faces, general recognition baseline) | 26–32 s | 118 s |
 
 The first Phase 5 gate now runs the blend candidate before the general
 recognizer for a measured bracket-like mesh; the browser bracket is 14–15 s
@@ -241,7 +268,8 @@ work budget otherwise; the sphere judge itself takes ~5 s including the
 
 ## Next candidates
 
-1. Optimize `ogeom-recon` region finding/freeform fitting for the wavy case;
+1. Profile the finer fidelity check for the wavy spline result, and measure
+   general recognition separately on freeform parts without a shared axis;
    this is the largest remaining kernel cost.
 2. Measure the real 382k scan (below the 500k floor) and dense open or
    non-manifold meshes, which cannot take the closed-mesh decimation route

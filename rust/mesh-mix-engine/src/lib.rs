@@ -378,9 +378,35 @@ fn convert_scaled_stl(
         }
     }
 
+    let mut verified_candidate = None;
+    if fast_path == Some("spline_revolution")
+        && let Some((document, out)) = &hinted
+    {
+        progress("checking spline revolution against the mesh");
+        let stage = Instant::now();
+        let verdict = judge(
+            document,
+            &out.shape,
+            &mesh,
+            judge_tolerance,
+            weld,
+            JudgeOptions {
+                clean: false,
+                points: None,
+                recheck: true,
+            },
+        );
+        timings.judge_ms += elapsed_ms(stage);
+        if verdict.fit_ok && verdict.ok {
+            verified_candidate = Some(verdict);
+        } else {
+            fast_path = None;
+            hinted = None;
+        }
+    }
+
     // Merge planar regions before paying for edge collapses. Keep a separate
     // checked candidate so curved or ambiguous meshes still use the existing route.
-    let mut verified_candidate = None;
     if let Some(topology) =
         dense_topology.filter(|topology| topology.shells == 1 && hinted.is_none())
     {
@@ -649,13 +675,6 @@ fn convert_scaled_stl(
     }
     let shape_hint = fast_path == Some("sphere");
 
-    progress("measuring volume");
-    let stage = Instant::now();
-    let volume = volume_properties(document.model(), &out.shape, Deflection::default(), tol)
-        .map(|properties| properties.mass)
-        .unwrap_or(f64::NAN);
-    timings.volume_ms = elapsed_ms(stage);
-
     let mut spans = {
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
@@ -697,6 +716,22 @@ fn convert_scaled_stl(
     }
     timings.faces_ms = elapsed_ms(stage);
 
+    // Reuse the read-back tessellation for mass properties of dense planar
+    // facets. Its oriented triangles cover the same planar face regions.
+    let use_faceted_volume = simplified_faceted && planes == out.report.faces;
+    let mut measured_volume = None;
+    let measure_volume = |document: &Document| {
+        volume_properties(document.model(), &out.shape, Deflection::default(), tol)
+            .map(|properties| properties.mass)
+            .unwrap_or(f64::NAN)
+    };
+    if !use_faceted_volume {
+        progress("measuring volume");
+        let stage = Instant::now();
+        measured_volume = Some(measure_volume(&document));
+        timings.volume_ms = elapsed_ms(stage);
+    }
+
     progress("writing STEP");
     let stage = Instant::now();
     document.add_part("STL2STEP Browser", out.shape.clone());
@@ -723,6 +758,16 @@ fn convert_scaled_stl(
         && let Ok(tessellated) =
             ogeom::mesh::triangulate(read.document.model(), solid, Deflection::default(), tol)
     {
+        if use_faceted_volume && read.solids.len() == 1 {
+            let stage = Instant::now();
+            if tessellated.is_closed() {
+                let mass = tessellated.volume();
+                if mass.is_finite() && mass > 0.0 {
+                    measured_volume = Some(mass);
+                }
+            }
+            timings.volume_ms = elapsed_ms(stage);
+        }
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         for point in &tessellated.positions {
@@ -762,6 +807,16 @@ fn convert_scaled_stl(
         }
     }
     timings.bounds_ms = elapsed_ms(stage);
+    if use_faceted_volume {
+        timings.bounds_ms = (timings.bounds_ms - timings.volume_ms).max(0.0);
+    }
+    let volume = measured_volume.unwrap_or_else(|| {
+        progress("measuring volume");
+        let stage = Instant::now();
+        let mass = measure_volume(&document);
+        timings.volume_ms += elapsed_ms(stage);
+        mass
+    });
     timings.total_ms = elapsed_ms(total_start);
 
     let report = serde_json::json!({

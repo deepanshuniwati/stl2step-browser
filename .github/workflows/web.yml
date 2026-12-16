@@ -89,7 +89,7 @@ jobs:
       - name: Browser acceptance
         run: |
           npx --no-install playwright-cli -s=ci open http://127.0.0.1:8765/web/ --browser=chrome
-          for test in browser-flow browser-result-labels browser-primitives browser-sweeps browser-cad-complex browser-judge browser-dense browser-repair browser-rust-recovery browser-workspace; do
+          for test in browser-flow browser-result-labels browser-primitives browser-sweeps browser-cad-complex browser-judge browser-judge-wavy browser-dense browser-repair browser-rust-recovery browser-workspace; do
             npx --no-install playwright-cli -s=ci run-code --filename "web/tests/$test.js"
           done
 
