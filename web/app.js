@@ -1,5 +1,5 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=48";
-import {createMeshViewer, sampleTriangles} from "./mesh-preview.js?v=48";
+import {setupGpuPreview} from "./gpu-preview.js?v=49";
+import {createMeshViewer, sampleTriangles} from "./mesh-preview.js?v=49";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -302,7 +302,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=48");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=49");
   if (token !== runToken) throw new Error("Cancelled.");
   const engine = takeIdleEngine();
   rustEngine = engine;
@@ -378,7 +378,7 @@ async function inspectFile(file) {
     const bytes = await file.arrayBuffer();
     if (inspection !== request) return;
     showMesh(bytes, "Input mesh");
-    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=48");
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=49");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
     request.engine = engine;
@@ -425,7 +425,9 @@ async function run(getFile, scale = Number(units.value), sampleName = "") {
     let hint = null;
     if (preview && token === runToken) {
       try {
-        const analysis = await preview.load(bytes, file.name, scale);
+        const selected = picker.files[0];
+        const analysis = preview.load(bytes, file.name, scale,
+          () => token === runToken && picker.files[0] === selected);
         if (token !== runToken) return;
         setGpuMeshAvailable(Boolean(analysis));
         hint = analysis?.hint ? JSON.stringify(analysis.hint) : null;

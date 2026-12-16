@@ -117,8 +117,8 @@ export async function setupGpuPreview() {
   }
   setStatus("Starting WebGPU…");
   try {
-    const {default: init, create_preview} = await import("./gpu-engine/mesh_mix_gpu.js?v=35");
-    await init({module_or_path: new URL("./gpu-engine/mesh_mix_gpu_bg.wasm?v=35", import.meta.url)});
+    const {default: init, create_preview} = await import("./gpu-engine/mesh_mix_gpu.js?v=36");
+    await init({module_or_path: new URL("./gpu-engine/mesh_mix_gpu_bg.wasm?v=36", import.meta.url)});
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
     canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
@@ -128,21 +128,27 @@ export async function setupGpuPreview() {
     resize();
     scheduleRender();
     return {
-      async load(bytes, name, scale = 1) {
+      load(bytes, name, scale = 1, isCurrent = () => true) {
         if (!preview) return null;
         try {
           setStatus(`GPU: loading ${name || "mesh"}…`);
           const info = JSON.parse(preview.upload_stl(new Uint8Array(bytes)));
           if (stats) stats.textContent = `${info.triangles.toLocaleString()} triangles uploaded to the GPU. Running preflight…`;
-          const analysis = JSON.parse(await preview.analyze());
-          if (stats) stats.textContent =
-            `GPU preflight: ${analysis.triangles.toLocaleString()} triangles · ` +
-            `${analysis.degenerate.toLocaleString()} degenerate · ` +
-            `${(Math.abs(analysis.volume) * scale ** 3).toFixed(3)} mm³ mesh volume · ` +
-            `${(analysis.area * scale ** 2).toFixed(1)} mm² surface` +
-            `${analysis.hint ? ` · ${analysis.hint.kind} hint` : ""}.`;
-          setStatus(`GPU: WebGPU · ${analysis.adapter || preview.adapter || "browser GPU"}`);
-          return analysis;
+          Promise.resolve().then(() => preview.analyze()).then(JSON.parse).then((analysis) => {
+            if (!isCurrent()) return;
+            if (stats) stats.textContent =
+              `GPU preflight: ${analysis.triangles.toLocaleString()} triangles · ` +
+              `${analysis.degenerate.toLocaleString()} degenerate · ` +
+              `${(Math.abs(analysis.volume) * scale ** 3).toFixed(3)} mm³ mesh volume · ` +
+              `${(analysis.area * scale ** 2).toFixed(1)} mm² surface` +
+              `${analysis.hint ? ` · ${analysis.hint.kind} hint` : ""}.`;
+            setStatus(`GPU: WebGPU · ${analysis.adapter || preview.adapter || "browser GPU"}`);
+          }).catch((error) => {
+            if (!isCurrent()) return;
+            if (stats) stats.textContent = "";
+            setStatus(`GPU: preflight failed (${error.message || error}). Preview or conversion can continue.`, true);
+          });
+          return info;
         } catch (error) {
           if (stats) stats.textContent = "";
           setStatus(`GPU: preflight failed (${error.message || error}). Preview or conversion can continue.`, true);

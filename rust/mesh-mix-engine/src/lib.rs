@@ -98,7 +98,7 @@ fn sphere_from_hint(
     hint: SphereHint,
     tol: Tolerances,
 ) -> Option<(Document, MeshSolid)> {
-    if !mesh.is_closed() {
+    if !mesh.is_closed() || mesh.volume() <= 0.0 {
         return None;
     }
     let center = Point::new(hint.center[0], hint.center[1], hint.center[2]);

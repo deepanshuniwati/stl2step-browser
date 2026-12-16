@@ -37,5 +37,29 @@ async (page) => {
   );
   const bushingStats = await page.locator("#gpu-stats").innerText();
   if (!/6,?304\.5/.test(bushingStats)) throw new Error(bushingStats);
-  return {gpu, stats, bushingStats};
+  const partialWorkgroup = await page.evaluate(async () => {
+    const url = "/web/gpu-engine/mesh_mix_gpu";
+    const {default: init, create_preview} = await import(`${url}.js?v=36`);
+    await init({module_or_path: new URL(`${url}_bg.wasm?v=36`, location.origin)});
+    const preview = await create_preview(document.createElement("canvas"));
+    try {
+      const bytes = new Uint8Array(84 + 65 * 50);
+      const stl = new DataView(bytes.buffer);
+      stl.setUint32(80, 65, true);
+      for (let i = 0; i < 64; i++) {
+        stl.setFloat32(84 + 50 * i + 24, 1, true);
+        stl.setFloat32(84 + 50 * i + 40, 1, true);
+      }
+      preview.upload_stl(bytes);
+      return JSON.parse(await preview.analyze());
+    } finally {
+      preview.destroy();
+      preview.free();
+    }
+  });
+  if (partialWorkgroup.triangles !== 65 || partialWorkgroup.degenerate !== 1 ||
+      partialWorkgroup.area !== 32 || partialWorkgroup.readback_bytes !== 32) {
+    throw new Error(`Unexpected workgroup reduction: ${JSON.stringify(partialWorkgroup)}`);
+  }
+  return {gpu, stats, bushingStats, partialWorkgroup};
 }

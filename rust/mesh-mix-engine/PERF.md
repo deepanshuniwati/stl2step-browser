@@ -72,6 +72,36 @@ a revalidating cache header. A production static host should do the same.
 
 ## Conversion runtime
 
+### GPU preflight and edge grouping experiment
+
+The preview preflight reduces 64 triangles to one 16-byte record. A
+1.2-million-triangle input therefore needs about 0.30 MB of statistics
+read-back, compared with 9.6 MB with per-triangle records. The conversion
+worker can start after upload without waiting for those statistics. The
+geometry engine still verifies sphere hints and computes its own volume.
+
+Single Chrome runs of `web/tests/browser-gpu-topology-bench.js` compared a
+WGSL integer edge table with a JavaScript `Map` reference. Both used the same
+exact-indexed binary STL. GPU time includes allocation, upload, dispatch and
+read-back. The indexing pass and GPU pipeline setup were timed separately or
+excluded. The browser reported a non-fallback adapter.
+
+| Input | Shared indexing | CPU edge grouping | GPU edge grouping | Explicit GPU buffers |
+|---|---:|---:|---:|---:|
+| Lumpy torus, 524,800 triangles | 317.1 ms | 218.8 ms | 18.0 ms | 44.0 MiB |
+| Dense box, 1,000,000 triangles | 585.4 ms | 595.8 ms | 34.2 ms | 84.7 MiB |
+
+Every representative edge, incidence count and orientation balance matched.
+This experiment compares against the JavaScript reference and has yet to
+measure production Rust topology time or STEP conversion speed. The GPU
+table is used by the benchmark only.
+
+An exploratory native `profile --only regions` run on the 50,820-triangle
+wavy wall took 38.60 s with one thread and 22.92 s with four, returning the
+same four regions and faces. This measures the general region pipeline
+on a workstation also running browser checks. A browser thread pool and
+its effect on spline-path fidelity still need their own measurements.
+
 ### Dense faceted volume and spline revolution
 
 Paired single runs on Windows in Chrome 158 on 2026-12-16 used the
