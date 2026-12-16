@@ -92,3 +92,38 @@ These renders come from the original Mesh Mix-S2C build.
 STL2STEP Browser is licensed under the [GNU Affero General Public License v3.0](LICENSE) and is derived from **Mesh Mix-S2C**. [Attribution](NOTICE.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 Copyright © 2026 Tuna-The-First and Duvdivan.
+
+## Updates
+
+Releases are numbered `MAJOR.MINOR` (current version in [`VERSION`](VERSION),
+published as GitHub releases). Minor increments mark significant improvements
+merged to `main`; major increments mark breaking changes.
+
+### 1.1 — 2026-12-16: faster dense conversion, spline revolutions
+
+- **Spline revolution fast path.** Full-turn parts with planar ends, a
+  cylindrical wall and a smooth opposite wall (the 50,820-triangle wavy wall)
+  now fit a spline meridian and export an editable surface of revolution
+  instead of general recognition: Chrome **113.72 s → 52.43 s** and
+  **958.9 → 865.9 MiB** Wasm memory (−93 MiB), keeping four CAD faces. The fit
+  must pass the fidelity judge or recognition falls back to the previous path.
+- **Dense faceted volume reuse.** All-planar faceted results now take their
+  reported volume from the STEP read-back triangulation: the lumpy torus
+  volume step fell from 6,947.6 ms to 2.0 ms, and Chrome conversion improved
+  **48.02 s → 38.06 s** with a byte-identical STEP export.
+- **Validation.** The wavy suite joined the CI core loop, and Open CASCADE
+  now checks seven exports — including the wavy wall and bore radii matching
+  the analytic profile to 0.0005 mm at 24 cross-sections. See
+  [`PERF.md`](rust/mesh-mix-engine/PERF.md) for methodology and raw numbers.
+
+### 1.0 — 2026-12-12: public release baseline
+
+- Error-budget dense decimation with exact shell/genus preservation and a
+  48,000-triangle ceiling (e.g. `hop.stl`: 1,046,556 → 8,130 triangles, judged
+  faceted STEP), plus dense planar reconstruction (602,560-triangle plate:
+  285 s → ~5 s in the browser, exact 14 faces with both through-holes kept).
+- Redesigned browser workspace with drag-and-drop, a lightweight preview that
+  works without WebGPU, shaded view, samples and a mobile layout.
+- One-command server launchers for Windows/Linux (`scripts/`) and an
+  [`AGENTS.md`](AGENTS.md) contributor guide; repository made public with
+  GitHub Pages deployment.
