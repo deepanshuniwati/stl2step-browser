@@ -19,7 +19,8 @@ pub use repair::{RepairReport, orient as orient_mesh, repair as repair_mesh};
 
 use fidelity::{JudgeOptions, Verdict, box_like, judge};
 use ogeom::algo::{
-    MeshSolid, MeshSolidOptions, MeshSolidReport, make_sphere, solid_from_mesh, volume_properties,
+    MeshRegions, MeshSolid, MeshSolidOptions, MeshSolidReport, make_sphere, solid_from_mesh,
+    volume_properties,
 };
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
@@ -156,6 +157,16 @@ const DENSE_TRIANGLES: usize = 500_000;
 /// Keep faceted STEP construction and read-back within a browser-sized budget.
 const MAX_FACET_TRIANGLES: usize = 48_000;
 
+/// A mesh whose triangles fall into more than this many components when
+/// joined only across edges sharper than about a degree is a candidate for
+/// the many-region shortcut below; the recognizer's own region count must
+/// also exceed `MANY_REGION_REGIONS` before the shortcut fires. Thread
+/// helicoids are the motivating case: 17,864 triangles in ~8,500 sharp-edge
+/// components take minutes to build as analytic faces in the browser, while
+/// the exact faceted build is near-instant and passes the same judge.
+const MANY_REGION_COMPONENTS: usize = 4_000;
+const MANY_REGION_REGIONS: usize = 2_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MeshTopology {
     shells: usize,
@@ -231,6 +242,72 @@ fn closed_topology(mesh: &Triangulation) -> Option<MeshTopology> {
         shells,
         handles: twice_handles / 2,
     })
+}
+
+/// Connected components of triangles joined across edges whose dihedral
+/// angle is at most about one degree, or `None` when the mesh is not a
+/// closed edge-manifold. This is a cheap over-approximation of the
+/// recognizer's region count: curved strips split into many components
+/// here (each tessellation facet its own plane), so callers must confirm
+/// with `MeshRegions::find` before acting on the count.
+fn sharp_edge_components(mesh: &Triangulation) -> Option<usize> {
+    const COS_ONE_DEGREE: f64 = 0.999_847_695_156_391_3;
+    let mut normals: Vec<[f64; 3]> = Vec::with_capacity(mesh.triangles.len());
+    for triangle in &mesh.triangles {
+        let [a, b, c] = triangle.map(|index| mesh.positions[index as usize]);
+        let u = [b.x - a.x, b.y - a.y, b.z - a.z];
+        let v = [c.x - a.x, c.y - a.y, c.z - a.z];
+        let cross = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let length = cross.iter().map(|value| value * value).sum::<f64>().sqrt();
+        normals.push(if length > 0.0 && length.is_finite() {
+            cross.map(|value| value / length)
+        } else {
+            [0.0; 3]
+        });
+    }
+    let mut edges = Vec::with_capacity(mesh.triangles.len() * 3);
+    for (face, triangle) in mesh.triangles.iter().enumerate() {
+        for step in 0..3 {
+            let a = triangle[step];
+            let b = triangle[(step + 1) % 3];
+            if a == b {
+                return None;
+            }
+            let key = (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
+            edges.push((key, face));
+        }
+    }
+    edges.sort_unstable();
+    let mut parents: Vec<usize> = (0..mesh.triangles.len()).collect();
+    for pair in edges.chunks(2) {
+        let [(key, left), (next, right)] = pair else {
+            return None;
+        };
+        if key != next {
+            return None;
+        }
+        let dot: f64 = normals[*left]
+            .iter()
+            .zip(&normals[*right])
+            .map(|(x, y)| x * y)
+            .sum();
+        if dot >= COS_ONE_DEGREE {
+            let left_root = root(&mut parents, *left);
+            let right_root = root(&mut parents, *right);
+            if left_root != right_root {
+                parents[left_root.max(right_root)] = left_root.min(right_root);
+            }
+        }
+    }
+    Some(
+        (0..mesh.triangles.len())
+            .filter(|&index| root(&mut parents, index) == index)
+            .count(),
+    )
 }
 
 /// Accept a planar candidate only if its tessellated boundary has the
@@ -518,6 +595,9 @@ fn convert_scaled_stl(
         timings.blend_ms = elapsed_ms(blend_start);
     }
 
+    let mut sharp_components_report: Option<usize> = None;
+    let mut mesh_region_count: Option<usize> = None;
+
     // Fast path first. Only a shape that is open or cannot be recognised is
     // handed to the repair pipeline.
     let (mut document, mut out) = if simplified_faceted {
@@ -537,43 +617,86 @@ fn convert_scaled_stl(
     } else {
         progress("recognising surfaces");
         let stage = Instant::now();
-        let first = build_document(&mesh, &options, tol);
-        timings.recognize_ms = elapsed_ms(stage);
-        match first {
-            Ok(pair) if pair.1.closed => pair,
-            first => {
-                progress("repairing mesh");
-                let stage = Instant::now();
-                let (repaired, report) = repair::repair(&mesh, weld, original_diagonal, tol);
-                timings.repair_ms = elapsed_ms(stage);
-                if !report.closed {
-                    let first_error = first.err().unwrap_or_else(|| {
-                        "the mesh is open and the repair could not close it".to_string()
-                    });
-                    return Err(format!(
-                        "{first_error}. Repair left {} open edge(s) and {} non-manifold edge(s); \
+        // Many-region meshes (thread helicoids tessellated into thousands
+        // of tiny facets) make general recognition spend minutes building
+        // thousands of tiny faces. A cheap sharp-edge component count
+        // screens for that shape; the recognizer's own region count under
+        // conversion options confirms it. Only then take the exact faceted
+        // build, which the judge below still verifies against the mesh.
+        let many_regions = if mesh.triangles.len() > MANY_REGION_REGIONS {
+            match sharp_edge_components(&mesh) {
+                Some(components) => {
+                    sharp_components_report = Some(components);
+                    if components > MANY_REGION_COMPONENTS {
+                        match MeshRegions::find(&mesh, &options, tol) {
+                            Ok(found) => {
+                                mesh_region_count = Some(found.regions().len());
+                                found.regions().len() > MANY_REGION_REGIONS
+                            }
+                            Err(_) => false,
+                        }
+                    } else {
+                        false
+                    }
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
+        if many_regions {
+            progress("building faceted result");
+            let mut faceted = options;
+            faceted.recognize = false;
+            faceted.sweeps = false;
+            faceted.patches = false;
+            faceted.weld = Some(weld);
+            let faceted_stage = Instant::now();
+            let pair = build_document(&mesh, &faceted, tol)?;
+            timings.fallback_ms = elapsed_ms(faceted_stage);
+            timings.recognize_ms = elapsed_ms(stage);
+            method = "faceted";
+            fallback = Some("faceted");
+            pair
+        } else {
+            let first = build_document(&mesh, &options, tol);
+            timings.recognize_ms = elapsed_ms(stage);
+            match first {
+                Ok(pair) if pair.1.closed => pair,
+                first => {
+                    progress("repairing mesh");
+                    let stage = Instant::now();
+                    let (repaired, report) = repair::repair(&mesh, weld, original_diagonal, tol);
+                    timings.repair_ms = elapsed_ms(stage);
+                    if !report.closed {
+                        let first_error = first.err().unwrap_or_else(|| {
+                            "the mesh is open and the repair could not close it".to_string()
+                        });
+                        return Err(format!(
+                            "{first_error}. Repair left {} open edge(s) and {} non-manifold edge(s); \
                      {} hole(s) could not be filled and {} self-intersection(s) were found.",
-                        report.open_edges,
-                        report.non_manifold_edges,
-                        report.holes_unfilled,
-                        report.self_intersections_found
-                    ));
+                            report.open_edges,
+                            report.non_manifold_edges,
+                            report.holes_unfilled,
+                            report.self_intersections_found
+                        ));
+                    }
+                    mesh = repaired;
+                    repair_report = Some(report);
+                    progress("recognising surfaces");
+                    let stage = Instant::now();
+                    let pair = build_document(&mesh, &options, tol).map_err(|error| {
+                        format!("{error}. Repair closed the mesh but recognition failed.")
+                    })?;
+                    timings.recognize_ms += elapsed_ms(stage);
+                    if !pair.1.closed {
+                        return Err(
+                            "The repair closed the mesh, but the recognised solid is still open."
+                                .into(),
+                        );
+                    }
+                    (pair.0, pair.1)
                 }
-                mesh = repaired;
-                repair_report = Some(report);
-                progress("recognising surfaces");
-                let stage = Instant::now();
-                let pair = build_document(&mesh, &options, tol).map_err(|error| {
-                    format!("{error}. Repair closed the mesh but recognition failed.")
-                })?;
-                timings.recognize_ms += elapsed_ms(stage);
-                if !pair.1.closed {
-                    return Err(
-                        "The repair closed the mesh, but the recognised solid is still open."
-                            .into(),
-                    );
-                }
-                (pair.0, pair.1)
             }
         }
     };
@@ -718,7 +841,8 @@ fn convert_scaled_stl(
 
     // Reuse the read-back tessellation for mass properties of dense planar
     // facets. Its oriented triangles cover the same planar face regions.
-    let use_faceted_volume = simplified_faceted && planes == out.report.faces;
+    let use_faceted_volume =
+        planes == out.report.faces && (simplified_faceted || method == "faceted");
     let mut measured_volume = None;
     let measure_volume = |document: &Document| {
         volume_properties(document.model(), &out.shape, Deflection::default(), tol)
@@ -827,6 +951,8 @@ fn convert_scaled_stl(
         "decimation_error": decimation.map(|(_, error, _)| error),
         "decimation_budget": simplified_faceted.then_some(decimation_budget),
         "decimation_target_met": decimation.map(|(_, _, met)| met),
+        "sharp_edge_components": sharp_components_report,
+        "mesh_region_count": mesh_region_count,
         "repair": repair_report,
         "judge": verdict,
         "method": method,
@@ -1032,5 +1158,13 @@ mod complexity_tests {
         );
         box_mesh.triangles[0].swap(1, 2);
         assert_eq!(closed_topology(&box_mesh), None);
+    }
+
+    #[test]
+    fn sharp_edge_components_count_box_faces_and_reject_open_meshes() {
+        let box_mesh = fixture("output/playwright/box-primitive.stl");
+        assert_eq!(sharp_edge_components(&box_mesh), Some(6));
+        let open_mesh = fixture("output/playwright/open.stl");
+        assert_eq!(sharp_edge_components(&open_mesh), None);
     }
 }
