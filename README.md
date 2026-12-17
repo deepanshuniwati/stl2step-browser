@@ -107,6 +107,18 @@ published as GitHub releases). Minor increments mark significant improvements
 merged to `main`; major increments mark breaking changes. Patch increments
 mark focused fixes and calibrated refinements on a minor line.
 
+### 1.3.2 — 2026-12-17: independent retest of the tuned reducer on merged `main`
+
+- **Verification release.** No behaviour change from 1.3.1. The merged
+  `main` tree (meshoptimizer-tune `78736f2` + 1.3.1 release commit)
+  was independently retested end to end: `cargo test --release`
+  100 passed, all 11 core browser suites pass, and the Open CASCADE
+  STEP validator passes. The 524,800-triangle lumpy torus via the
+  accepted meshoptimizer candidate measured (single Chrome run,
+  RTX 3070 Ti) 13.8 s wall, 18,403 faces, 33,694,378 B STEP,
+  527.3 MiB Rust Wasm capacity, judge max 0.0648 mm, reopened in
+  Open CASCADE as one valid solid with the through-hole clear.
+
 ### 1.3.1 — 2026-12-17: tuned opt-in meshoptimizer reducer for dense meshes
 
 - **Optional dense reducer.** Dense closed meshes can now use the
