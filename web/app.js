@@ -1,5 +1,5 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=49";
-import {createMeshViewer, sampleTriangles} from "./mesh-preview.js?v=49";
+import {setupGpuPreview} from "./gpu-preview.js?v=50";
+import {createMeshViewer, sampleTriangles} from "./mesh-preview.js?v=50";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -243,7 +243,9 @@ function showRustResult(data) {
       `${format.format(report.simplified_triangles)} triangles before faceting` +
       (Number.isFinite(report.decimation_error)
         ? `; the measured decimation error is ${format.format(report.decimation_error)} mm.`
-        : ".")
+        : Number.isFinite(report.meshoptimizer_estimated_error)
+          ? `; meshoptimizer estimates the decimation error at ${format.format(report.meshoptimizer_estimated_error)} mm.`
+          : ".")
     : "";
   const detail = [
     report.closed !== true ? "The reconstructed shell may be open." : "",
@@ -302,7 +304,7 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=49");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=50");
   if (token !== runToken) throw new Error("Cancelled.");
   const engine = takeIdleEngine();
   rustEngine = engine;
@@ -320,6 +322,7 @@ async function convertRust(bytes, token, hint = null, scale = 1) {
       },
       hint,
       scale,
+      window.meshMixRustConfig?.meshoptimizer === true,
     );
     keepIdleEngine(engine);
     return data;
@@ -378,7 +381,7 @@ async function inspectFile(file) {
     const bytes = await file.arrayBuffer();
     if (inspection !== request) return;
     showMesh(bytes, "Input mesh");
-    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=49");
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=50");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
     request.engine = engine;

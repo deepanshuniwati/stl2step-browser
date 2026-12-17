@@ -49,9 +49,16 @@ async (page) => {
     if (report?.judge?.ok !== true || report.closed !== true || report.step_solids !== 1) {
       throw new Error(savedAs + ": " + message);
     }
-    if (report.simplified && (!report.decimation_target_met ||
-        !Number.isFinite(report.decimation_error) || report.decimation_error > report.decimation_budget)) {
-      throw new Error(savedAs + ": simplification exceeded its budget");
+    if (report.simplified) {
+      const usedMeshoptimizer = report.meshoptimizer_status === "accepted";
+      const error = usedMeshoptimizer ? report.meshoptimizer_estimated_error : report.decimation_error;
+      const accepted = usedMeshoptimizer ? report.judge.fit_ok : report.decimation_target_met;
+      // The meshoptimizer path is calibrated at up to 1.5x the decimation
+      // budget (see guarded_facets::ERROR_SCALES); the judge is its gate.
+      const errorLimit = report.decimation_budget * (usedMeshoptimizer ? 1.5 : 1);
+      if (accepted !== true || !Number.isFinite(error) || error > errorLimit) {
+        throw new Error(savedAs + ": simplification exceeded its budget");
+      }
     }
     return {message, elapsed: (Date.now() - start) / 1000};
   }
@@ -94,8 +101,18 @@ async (page) => {
   // Dense genus-1 mesh no exact detector matches (modulated tube radius):
   // decimated faceted route, judged against the original mesh, instead of
   // the expensive detectors and general recognition that do not finish.
+  await page.evaluate(() => { window.meshMixRustConfig.meshoptimizer = true; });
   const torus = await convertAndSave(
     null, "lumpy-torus.step", /faceted faces/, 300_000);
+  const torusReport = await page.evaluate(() => window.meshMixLastResult.report);
+  if (!torusReport.meshoptimizer_status || torusReport.meshoptimizer_status === "module_unavailable") {
+    throw new Error("The opt-in reducer was not served and exercised.");
+  }
+  if (torusReport.meshoptimizer_status === "accepted" &&
+      (!torusReport.judge.ok || torusReport.step_solids !== 1 || torusReport.decimation_error !== null ||
+       !Number.isFinite(torusReport.meshoptimizer_estimated_error))) {
+    throw new Error("The accepted candidate did not pass or report its STEP checks.");
+  }
   if (!torus.message.includes("Collapse error budget")) throw new Error(torus.message);
   if (!torus.message.includes("decimation error")) throw new Error(torus.message);
   await checkResultPreview();
@@ -107,6 +124,9 @@ async (page) => {
 
   const thinHoles = await convertAndSave(
     "output/playwright/dense-thin-holes.stl", "dense-thin-holes.step", /14 CAD faces \(14 planes\).*exact planar fast path/, 90_000);
+  if (await page.evaluate(() => window.meshMixLastResult.report.meshoptimizer_status !== null)) {
+    throw new Error("The exact planar route attempted meshoptimizer.");
+  }
   await resultPreview.click();
   await page.getByLabel("STL units").selectOption("25.4");
   if (await previewMode.isVisible() || await download.isVisible() ||

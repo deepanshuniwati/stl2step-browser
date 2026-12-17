@@ -8,6 +8,7 @@
 //! browser build needs.
 
 pub mod fidelity;
+mod guarded_facets;
 mod repair;
 mod shapes;
 mod stl_bounds;
@@ -25,7 +26,7 @@ use ogeom::algo::{
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
 use ogeom::geom::SurfaceGeometry;
-use ogeom::io::stl;
+use ogeom::io::{StepImport, stl};
 use ogeom::math::{Direction, Frame, Point};
 use ogeom::mesh::{Deflection, Target, simplify};
 use ogeom::topo::{ShapeType, Triangulation, explore_unique};
@@ -338,6 +339,39 @@ fn planar_topology_matches(
         && closed_topology(&surface) == Some(topology)
 }
 
+fn faceted_options(mut options: MeshSolidOptions, weld: f64) -> MeshSolidOptions {
+    options.recognize = false;
+    options.sweeps = false;
+    options.patches = false;
+    options.weld = Some(weld);
+    options
+}
+
+fn write_checked_step(
+    document: &mut Document,
+    out: &MeshSolid,
+    tol: Tolerances,
+    progress: &mut dyn FnMut(&str),
+    timings: &mut Timings,
+) -> Result<(String, StepImport), String> {
+    progress("writing STEP");
+    let stage = Instant::now();
+    document.add_part("STL2STEP Browser", out.shape.clone());
+    let text = ogeom::io::write_step(document, tol);
+    timings.write_ms += elapsed_ms(stage);
+    let text = text.map_err(|error| format!("STEP export failed: {error}"))?;
+
+    progress("checking STEP");
+    let stage = Instant::now();
+    let read = ogeom::io::read_step(&text, tol);
+    timings.readback_ms += elapsed_ms(stage);
+    let read = read.map_err(|error| format!("STEP read-back failed: {error}"))?;
+    if read.solids.is_empty() {
+        return Err("The STEP read-back found no solid.".into());
+    }
+    Ok((text, read))
+}
+
 /// Convert a binary or ASCII STL to STEP.
 ///
 /// Returns the STEP bytes and a small JSON report. The caller must treat the
@@ -361,15 +395,38 @@ pub fn convert_stl_bytes_with_progress_hint(
     hint_json: &str,
     progress: &mut dyn FnMut(&str),
 ) -> Result<(Vec<u8>, String), String> {
-    convert_scaled_stl(bytes, hint_json, 1.0, progress, None)
+    convert_without_optimizer(bytes, hint_json, 1.0, progress, None)
 }
 
-fn convert_scaled_stl(
+fn convert_without_optimizer(
+    bytes: &[u8],
+    hint: &str,
+    scale: f64,
+    progress: &mut dyn FnMut(&str),
+    preview: Option<&mut Vec<f32>>,
+) -> Result<(Vec<u8>, String), String> {
+    use std::task::{Context, Poll, Waker};
+
+    // The pipeline can suspend only when it calls the browser's optimizer.
+    let mut conversion = std::pin::pin!(convert_scaled_stl(
+        bytes, hint, scale, progress, preview, None
+    ));
+    match conversion
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(result) => result,
+        Poll::Pending => Err("Conversion without a browser optimizer suspended.".into()),
+    }
+}
+
+async fn convert_scaled_stl(
     bytes: &[u8],
     hint_json: &str,
     mm_per_unit: f64,
     progress: &mut dyn FnMut(&str),
     preview: Option<&mut Vec<f32>>,
+    optimizer: Option<&js_sys::Function>,
 ) -> Result<(Vec<u8>, String), String> {
     let total_start = Instant::now();
     let mut timings = Timings::default();
@@ -534,25 +591,85 @@ fn convert_scaled_stl(
     // second huge workload in STEP construction and independent read-back.
     let mut judge_mesh = None;
     let mut decimation = None;
+    let mut optimized_step = None;
+    let mut meshoptimizer_status = None;
+    let mut meshoptimizer_error = None;
+    let mut meshoptimizer_ms = None;
     let decimation_budget = judge_tolerance;
     if let Some(topology) = dense_topology.filter(|_| hinted.is_none()) {
         progress("simplifying dense mesh");
-        let stage = Instant::now();
-        let reduced = simplify(&mesh, Target::Error(decimation_budget), tol)
-            .map_err(|error| format!("Dense mesh simplification failed: {error}"))?;
-        let count = reduced.mesh.triangles.len();
-        if count > MAX_FACET_TRIANGLES {
-            return Err(format!(
-                "Preserving detail within {decimation_budget:.4} mm would leave {count} triangles.                  The faceted STEP limit is {MAX_FACET_TRIANGLES} triangles. Try a smaller section of the model."
-            ));
-        }
-        if closed_topology(&reduced.mesh) != Some(topology) {
-            return Err("Simplification changed the number of shells or through-holes. No STEP was exported.".into());
-        }
-        timings.simplify_ms = elapsed_ms(stage);
-        decimation = Some((count, reduced.error, reduced.target_met));
+        let optimized = if let Some(optimizer) = optimizer.filter(|_| topology.shells == 1) {
+            let mut optimized = None;
+            let mut attempts_ms = 0.0;
+            for error_scale in guarded_facets::ERROR_SCALES {
+                let attempt = Instant::now();
+                let candidate = guarded_facets::reduce(
+                    &mesh,
+                    topology,
+                    decimation_budget,
+                    error_scale,
+                    optimizer,
+                )
+                .await;
+                timings.simplify_ms += elapsed_ms(attempt);
+                let result = candidate.and_then(|(reduced, error)| {
+                    guarded_facets::verify(
+                        reduced,
+                        &mesh,
+                        topology,
+                        error,
+                        decimation_budget,
+                        weld,
+                        options,
+                        tol,
+                        progress,
+                        &mut timings,
+                    )
+                });
+                attempts_ms += elapsed_ms(attempt);
+                match result {
+                    Ok(candidate) => {
+                        meshoptimizer_status = Some("accepted");
+                        optimized = Some(candidate);
+                        break;
+                    }
+                    Err(reason) => {
+                        meshoptimizer_status = Some(reason);
+                        progress("simplifying dense mesh");
+                    }
+                }
+            }
+            meshoptimizer_ms = Some(attempts_ms);
+            optimized
+        } else {
+            None
+        };
+        let reduced = if let Some(candidate) = optimized {
+            decimation = Some((candidate.mesh.triangles.len(), None, None));
+            meshoptimizer_error = Some(candidate.estimated_error);
+            verified_candidate = Some(candidate.verdict);
+            hinted = Some((candidate.document, candidate.solid));
+            optimized_step = Some((candidate.text, candidate.read, candidate.tessellated));
+            candidate.mesh
+        } else {
+            let stage = Instant::now();
+            let reduced = simplify(&mesh, Target::Error(decimation_budget), tol)
+                .map_err(|error| format!("Dense mesh simplification failed: {error}"))?;
+            let count = reduced.mesh.triangles.len();
+            if count > MAX_FACET_TRIANGLES {
+                return Err(format!(
+                    "Preserving detail within {decimation_budget:.4} mm would leave {count} triangles.                  The faceted STEP limit is {MAX_FACET_TRIANGLES} triangles. Try a smaller section of the model."
+                ));
+            }
+            if closed_topology(&reduced.mesh) != Some(topology) {
+                return Err("Simplification changed the number of shells or through-holes. No STEP was exported.".into());
+            }
+            timings.simplify_ms += elapsed_ms(stage);
+            decimation = Some((count, Some(reduced.error), Some(reduced.target_met)));
+            reduced.mesh
+        };
         judge_mesh = Some(mesh);
-        mesh = reduced.mesh;
+        mesh = reduced;
     }
     let simplified_faceted = decimation.is_some();
     let mut method = "cad";
@@ -601,17 +718,16 @@ fn convert_scaled_stl(
     // Fast path first. Only a shape that is open or cannot be recognised is
     // handed to the repair pipeline.
     let (mut document, mut out) = if simplified_faceted {
-        progress("building faceted result");
-        let mut faceted = options;
-        faceted.recognize = false;
-        faceted.sweeps = false;
-        faceted.patches = false;
-        faceted.weld = Some(weld);
-        let stage = Instant::now();
-        let pair = build_document(&mesh, &faceted, tol)?;
-        timings.fallback_ms = elapsed_ms(stage);
         method = "faceted";
-        pair
+        if let Some(pair) = hinted {
+            pair
+        } else {
+            progress("building faceted result");
+            let stage = Instant::now();
+            let pair = build_document(&mesh, &faceted_options(options, weld), tol)?;
+            timings.fallback_ms += elapsed_ms(stage);
+            pair
+        }
     } else if let Some(pair) = hinted {
         pair
     } else {
@@ -701,7 +817,9 @@ fn convert_scaled_stl(
         }
     };
 
-    progress("checking result against the mesh");
+    if verified_candidate.is_none() {
+        progress("checking result against the mesh");
+    }
     let judge_start = Instant::now();
     let judge_target = judge_mesh.as_ref().unwrap_or(&mesh);
     let dense_box =
@@ -856,31 +974,23 @@ fn convert_scaled_stl(
         timings.volume_ms = elapsed_ms(stage);
     }
 
-    progress("writing STEP");
-    let stage = Instant::now();
-    document.add_part("STL2STEP Browser", out.shape.clone());
-    let text = ogeom::io::write_step(&document, tol)
-        .map_err(|error| format!("STEP export failed: {error}"))?;
-    timings.write_ms = elapsed_ms(stage);
-
-    // Read the bytes back with the same kernel. This is intentionally not a
-    // trust in the writer: the file must produce at least one solid again.
-    progress("checking STEP");
-    let stage = Instant::now();
-    let read = ogeom::io::read_step(&text, tol)
-        .map_err(|error| format!("STEP read-back failed: {error}"))?;
-    timings.readback_ms = elapsed_ms(stage);
-    if read.solids.is_empty() {
-        return Err("The STEP read-back found no solid.".into());
-    }
+    let (text, read, verified_tessellation) = if let Some((text, read, tessellation)) =
+        optimized_step
+    {
+        (text, read, Some(tessellation))
+    } else {
+        let (text, read) = write_checked_step(&mut document, &out, tol, progress, &mut timings)?;
+        (text, read, None)
+    };
 
     // Bounds of the final trimmed shape: tessellate it and take the vertex
     // extents. `shape_bounds` can report an untrimmed B-spline carrier, which
     // is wrong for a fitted freeform face.
     let stage = Instant::now();
     if let Some(solid) = read.solids.first()
-        && let Ok(tessellated) =
+        && let Ok(tessellated) = verified_tessellation.map(Ok).unwrap_or_else(|| {
             ogeom::mesh::triangulate(read.document.model(), solid, Deflection::default(), tol)
+        })
     {
         if use_faceted_volume && read.solids.len() == 1 {
             let stage = Instant::now();
@@ -930,7 +1040,7 @@ fn convert_scaled_stl(
             }
         }
     }
-    timings.bounds_ms = elapsed_ms(stage);
+    timings.bounds_ms += elapsed_ms(stage);
     if use_faceted_volume {
         timings.bounds_ms = (timings.bounds_ms - timings.volume_ms).max(0.0);
     }
@@ -948,9 +1058,12 @@ fn convert_scaled_stl(
         "repaired_triangles": mesh.triangles.len(),
         "simplified": simplified_faceted,
         "simplified_triangles": decimation.map(|(triangles, _, _)| triangles),
-        "decimation_error": decimation.map(|(_, error, _)| error),
+        "decimation_error": decimation.and_then(|(_, error, _)| error),
         "decimation_budget": simplified_faceted.then_some(decimation_budget),
-        "decimation_target_met": decimation.map(|(_, _, met)| met),
+        "decimation_target_met": decimation.and_then(|(_, _, met)| met),
+        "meshoptimizer_status": meshoptimizer_status,
+        "meshoptimizer_estimated_error": meshoptimizer_error,
+        "meshoptimizer_ms": meshoptimizer_ms,
         "sharp_edge_components": sharp_components_report,
         "mesh_region_count": mesh_region_count,
         "repair": repair_report,
@@ -1079,13 +1192,46 @@ pub fn convert_with_units(
         let _ = progress.call1(&JsValue::NULL, &JsValue::from_str(stage));
     };
     let mut preview = Vec::new();
-    convert_scaled_stl(bytes, hint, mm_per_unit, &mut report, Some(&mut preview))
+    convert_without_optimizer(bytes, hint, mm_per_unit, &mut report, Some(&mut preview))
         .map(|(step, report)| Conversion {
             step,
             report,
             preview,
         })
         .map_err(|error| JsValue::from_str(&error))
+}
+
+/// Browser worker entry point with a lazily loaded dense reducer.
+#[wasm_bindgen]
+pub fn convert_with_meshoptimizer(
+    bytes: Vec<u8>,
+    progress: js_sys::Function,
+    hint: String,
+    mm_per_unit: f64,
+    optimizer: js_sys::Function,
+) -> js_sys::Promise {
+    js_sys::futures::future_to_promise(async move {
+        let mut report = |stage: &str| {
+            let _ = progress.call1(&JsValue::NULL, &JsValue::from_str(stage));
+        };
+        let mut preview = Vec::new();
+        let (step, report) = convert_scaled_stl(
+            &bytes,
+            &hint,
+            mm_per_unit,
+            &mut report,
+            Some(&mut preview),
+            Some(&optimizer),
+        )
+        .await
+        .map_err(|error| JsValue::from_str(&error))?;
+        Ok(Conversion {
+            step,
+            report,
+            preview,
+        }
+        .into())
+    })
 }
 
 #[cfg(test)]

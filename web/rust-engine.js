@@ -1,7 +1,7 @@
 // Page-side supervisor for the Rust/WASM engine.
 //
-// The Rust conversion is synchronous Wasm.  The deadline and termination live
-// here, not in the worker, so a stuck conversion can be stopped.  A healthy
+// Geometry runs in the worker. The page owns the deadline and termination
+// so it can stop a stalled conversion or a reducer download.  A healthy
 // worker is kept for the next conversion; a failed or cancelled one is
 // discarded.
 
@@ -24,6 +24,7 @@ let idle = null;
 export class RustEngine {
   constructor(options = {}) {
     this.timeoutMs = options.timeoutMs || 120_000;
+    this.meshoptimizer = options.meshoptimizer === true;
     this.worker = null;
     this.pending = null;
     this.attempt = 0;
@@ -33,7 +34,7 @@ export class RustEngine {
 
   ensure() {
     if (!this.worker) {
-      this.worker = new Worker(new URL("./rust-worker.js?v=49", import.meta.url), {type: "module"});
+      this.worker = new Worker(new URL("./rust-worker.js?v=50", import.meta.url), {type: "module"});
     }
     return this.worker;
   }
@@ -42,8 +43,8 @@ export class RustEngine {
     return this.request(bytes, this.timeoutMs, null, {inspect: true});
   }
 
-  convert(bytes, timeoutMs = this.timeoutMs, onProgress = null, hint = null, scale = 1) {
-    return this.request(bytes, timeoutMs, onProgress, {hint, scale});
+  convert(bytes, timeoutMs = this.timeoutMs, onProgress = null, hint = null, scale = 1, meshoptimizer = this.meshoptimizer) {
+    return this.request(bytes, timeoutMs, onProgress, {hint, scale, meshoptimizer});
   }
 
   request(bytes, timeoutMs, onProgress, options) {

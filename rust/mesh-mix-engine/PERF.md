@@ -4,6 +4,53 @@ Measurements on 2026-12-08, release profile, Windows, Rust 1.100.1,
 wasm-bindgen 0.2.130, binaryen 132. Browser timings are Chrome through the
 Playwright CLI; native timings are `mm-convert` on the same files.
 
+## Optional dense reducer (meshoptimizer, tuned)
+
+This branch carries only the meshoptimizer reducer; `fidelity.rs` is
+unchanged from main (no BVH reuse). The Windows release engine measured
+10,179,049 B raw and 3,826,598 B gzip after Binaryen `-O3`.
+
+The lazy meshoptimizer 1.3.0 module is 67,671 B raw and 19,873 B gzip
+(level 9), including its embedded Wasm. The browser reducer proposes a mesh
+using the original vertex indices. The Rust engine checks for closed topology,
+self-intersections and degenerate faces, then checks the STEP read-back's
+topology, volume and two-way fidelity before accepting it. The existing
+kernel simplifier handles rejected or unavailable candidates. Reports expose
+`meshoptimizer_status`, `meshoptimizer_ms` and `meshoptimizer_estimated_error`.
+The last field is an estimate from the library. `decimation_error` continues
+to report the kernel's collapse metric when the kernel reducer supplies the
+result. `wasmMemoryBytes` measures Rust linear memory capacity and excludes
+the optional module and browser heap.
+
+At error scale 1.0 (the decimation budget unchanged),
+`RegularizeLight` keeps 38,225 faces on the lumpy torus — 2.2× the
+kernel's 17,309 — with a 71,468,366 B STEP and 891.3 MiB Rust capacity
+(three-trial medians in the earlier A/B/C verification). Dropping
+`RegularizeLight` is not a fix: at the same estimated error it stops at
+6,580 faces, but sampled two-way distance to the source mesh is far
+larger (p99 0.072 mm vs 0.019 mm), because its error estimate then
+understates surface deviation. The tuned branch instead scales the
+target error and tries scales 1.5 then 1.0, each fully verified as
+above; only if both fail does the kernel reducer run.
+
+Single-run Chrome 158 conversions on 2026-12-17, fresh worker each,
+meshoptimizer enabled unless noted. Wall time includes worker startup.
+
+| Reducer | Wall time | Simplification | Rust Wasm capacity | Faces | STEP bytes |
+|---|---:|---:|---:|---:|---:|
+| Kernel (this branch, off) | 39.93 s | 27.90 s | 423.1 MiB | 17,309 | 31,641,736 |
+| Meshoptimizer ×1.25 | 14.74 s | 0.49 s | 626.8 MiB | 25,922 | 47,305,706 |
+| Meshoptimizer ×1.5 | 12.88 s / 12.77 s | 0.47 s | 527.3 MiB | 18,618 | 33,694,378 |
+| Meshoptimizer ×2.0 | 11.77 s | 0.42 s | 470.8 MiB | 11,164 | 19,848,691 |
+
+Judge on the same runs (tolerance 0.0542 mm): kernel max 0.0508 mm,
+p99 0.0281 mm; ×1.25 max 0.0538, p99 0.0285 (≈ kernel accuracy, hence
+its larger output); ×1.5 max 0.0648, p99 0.0389; ×2.0 max 0.1043,
+p99 0.0625 — rejected as tuning, since it buys size only by spending
+judge headroom. Scale 1.5 matches the kernel's face count and STEP
+size within ~7% at +25% Rust capacity, and its judge still passes with
+certainty 1. The reducer stays opt-in.
+
 ## Build time
 
 | Build | Time |

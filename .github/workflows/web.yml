@@ -141,7 +141,7 @@ jobs:
           mkdir -p _site/web _site/.well-known
           cp web/index.html web/app.js web/frame-guard.js web/style.css web/gpu-preview.js web/mesh-preview.js \
              web/rust-engine.js web/rust-worker.js web/favicon.png _site/web/
-          cp -R web/rust-engine web/gpu-engine web/samples _site/web/
+          cp -R web/rust-engine web/gpu-engine web/samples web/vendor _site/web/
           cp LICENSE NOTICE.md THIRD_PARTY_NOTICES.md _site/
           cp .well-known/security.txt _site/.well-known/
           printf '%s\n' '<!doctype html><meta http-equiv="refresh" content="0; url=./web/">' > _site/index.html

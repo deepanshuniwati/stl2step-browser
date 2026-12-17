@@ -10,6 +10,10 @@ APP_FILES = {
     "index.html", "app.js", "frame-guard.js", "style.css", "gpu-preview.js",
     "rust-engine.js", "rust-worker.js", "mesh-preview.js", "favicon.png",
 }
+VENDOR_FILES = {
+    "web/vendor/meshoptimizer/meshopt_simplifier.js",
+    "web/vendor/meshoptimizer/LICENSE.md",
+}
 APP_DIRECTORIES = {"samples", "rust-engine", "gpu-engine", "tests"}
 PUBLIC_FILES = {"LICENSE", "NOTICE.md", "THIRD_PARTY_NOTICES.md", ".well-known/security.txt"}
 
@@ -18,7 +22,7 @@ def public_path(rel):
     """Only the browser app, its test inputs and legal files are served."""
     if rel.as_posix() == "web":
         return True
-    if rel.as_posix() in PUBLIC_FILES:
+    if rel.as_posix() in PUBLIC_FILES or rel.as_posix() in VENDOR_FILES:
         return True
     parts = rel.parts
     if len(parts) < 2:

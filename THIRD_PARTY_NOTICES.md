@@ -8,7 +8,8 @@ software, each under its own license.
 
 | Software | Used for | License |
 |---|---|---|
-| [ogeom](https://github.com/gilbertorconde/ogeom-rs) 0.23.5 and its `ogeom-*` crates | Pure-Rust B-rep kernel, mesh-to-solid recognition, STEP/STL I/O | LGPL-2.1-only (a derivative work of Open CASCADE Technology) |
+| [ogeom](https://github.com/gilbertorconde/ogeom-rs) 0.24.3 and its `ogeom-*` crates | Pure-Rust B-rep kernel, mesh-to-solid recognition, STEP/STL I/O | LGPL-2.1-only (a derivative work of Open CASCADE Technology) |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3.0 | Optional Wasm mesh simplification | [MIT](web/vendor/meshoptimizer/LICENSE.md) |
 | [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) 0.2.130 | Rust-to-Wasm JavaScript bindings | MIT OR Apache-2.0 |
 | [js-sys](https://github.com/rustwasm/wasm-bindgen/tree/main/crates/js-sys) 0.3 | Browser callbacks | MIT OR Apache-2.0 |
 | [wasm-bindgen-futures](https://github.com/rustwasm/wasm-bindgen/tree/main/crates/wasm-bindgen-futures) 0.4 | Async WebGPU setup | MIT OR Apache-2.0 |

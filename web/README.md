@@ -43,6 +43,15 @@ written when Python's `brotli` module is installed.
 and 16 codegen units. It is for iteration only: it overwrites the Wasm with
 a larger, slower build, and does not run `wasm-opt`.
 
+The conversion worker loads the pinned meshoptimizer module only when a
+closed dense single-shell mesh reaches the simplification stage after exact
+and planar recognition. The Rust engine checks topology and intersections,
+then checks the written STEP against the original STL. A failed attempt
+retries with the kernel reducer. BVH reuse is always active. To test the
+opt-in reducer through the UI, set `window.meshMixRustConfig.meshoptimizer = true`
+before clicking Convert. For a worker-only benchmark, construct
+`new RustEngine({meshoptimizer: true})` and compare against the default worker.
+
 The generated JS and Wasm go to `web/rust-engine/`. That folder is build
 output and is not committed.
 
