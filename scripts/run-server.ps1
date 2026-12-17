@@ -14,26 +14,6 @@ if ($InstallPrerequisites -and $NoSetup) {
     throw 'Use either -InstallPrerequisites or -NoSetup.'
 }
 
-function Find-Python {
-    foreach ($launcher in 'py.exe', 'python.exe') {
-        $prefix = @()
-        if ($launcher -eq 'py.exe') { $prefix = @('-3') }
-        foreach ($tool in (Get-Command $launcher -CommandType Application -All -ErrorAction SilentlyContinue)) {
-            try {
-                $version = & $tool.Source @prefix --version 2>$null
-            } catch {
-                continue
-            }
-            if ($LASTEXITCODE -eq 0 -and "$version" -match '^Python (\d+\.\d+)') {
-                if ([version]$Matches[1] -ge [version]'3.10') {
-                    return @{ Exe = $tool.Source; Prefix = $prefix }
-                }
-            }
-        }
-    }
-    return $null
-}
-
 function Refresh-Path {
     $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $user = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -52,14 +32,13 @@ function Install-Package($Package, [string[]]$Extra = @()) {
 if ($Help) {
     @'
 Run .\scripts\run-server.ps1 [-InstallPrerequisites] [-NoSetup | -Rebuild] [-Port 8765]
--InstallPrerequisites installs Python, Visual C++ Build Tools and Rustup as needed.
+-InstallPrerequisites installs Visual C++ Build Tools and Rustup as needed.
 -NoSetup serves the existing Wasm bundles. -Rebuild forces a fresh build.
 '@ | Write-Output
     exit 0
 }
 
 if ($InstallPrerequisites) {
-    if (-not (Find-Python)) { Install-Package 'Python.Python.3.12' }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     $vcTools = if (Test-Path -LiteralPath $vswhere) {
         & $vswhere -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -77,13 +56,15 @@ if ($InstallPrerequisites) {
     }
 }
 
-$python = Find-Python
-if (-not $python) {
-    throw 'Python 3.10+ is required. Run with -InstallPrerequisites or install Python and retry.'
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw 'Cargo is required. Run with -InstallPrerequisites or install Rust through rustup and retry.'
 }
-$prefix = $python.Prefix
+$xtaskManifest = Join-Path $PSScriptRoot '..\rust\xtask\Cargo.toml'
+& cargo build --release --manifest-path $xtaskManifest
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$xtaskBin = Join-Path $PSScriptRoot '..\rust\xtask\target\release\xtask.exe'
 $launchArgs = @('--port', "$Port")
 if ($NoSetup) { $launchArgs += '--no-setup' }
 if ($Rebuild) { $launchArgs += '--rebuild' }
-& $python.Exe @prefix (Join-Path $PSScriptRoot 'start_server.py') @launchArgs
+& $xtaskBin @launchArgs
 exit $LASTEXITCODE

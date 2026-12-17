@@ -22,32 +22,37 @@ Requirements:
   about 10.9 MB (names stripped) to about 9.83 MB.
 
 ```powershell
-python web/setup_wasm.py                 # browser target + wasm-bindgen
+cargo run --release --manifest-path rust/xtask/Cargo.toml -- setup
 npm ci                                   # pinned binaryen and Playwright
-python web/build_rust.py                 # release; wasm-opt if installed
-python web/build_rust.py --profile fast  # fast local builds, no wasm-opt
+cargo run --release --manifest-path rust/xtask/Cargo.toml -- build
+cargo run --release --manifest-path rust/xtask/Cargo.toml -- build --profile fast
 ```
 
-`web/setup_wasm.py` is the only place that knows the toolchain's fixed target
-name; the rest of the build uses the simple `wasm32` name.
+The build tooling is the Rust `xtask` crate (`rust/xtask/`); its
+`WASM_TARGET` constant is the only place that spells the toolchain's fixed
+`wasm32-unknown-unknown` target name.
 
-`web/build_rust.py` builds only the library for `wasm32`; the native
+`xtask build` builds only the library for `wasm32`; the native
 `mm-convert`, `judge` and research bins are not compiled, which cuts an
 incremental Wasm build from about 110 s to about 14 s. The release output is
 post-processed with the pinned `wasm-opt -O3` from `node_modules` when
 binaryen is installed, otherwise the wasm-bindgen name section is stripped.
-A release build also writes `.wasm.gz` for the local server; a `.wasm.br` is
-written when Python's `brotli` module is installed.
+A release build also writes `.wasm.gz` and `.wasm.br` copies for the local
+server (brotli quality 11; the engine `.br` is about 2.81 MB).
 
 `--profile fast` inherits the release profile with `opt-level = 2`, no LTO
 and 16 codegen units. It is for iteration only: it overwrites the Wasm with
 a larger, slower build, and does not run `wasm-opt`.
 
-The conversion worker loads the pinned meshoptimizer module only when a
-closed dense single-shell mesh reaches the simplification stage after exact
-and planar recognition. The Rust engine checks topology and intersections,
-then checks the written STEP against the original STL. A failed attempt
-retries with the kernel reducer. BVH reuse is always active. To test the
+When the opt-in meshoptimizer reducer is enabled and a closed dense
+single-shell mesh reaches the simplification stage after exact and planar
+recognition, the Rust engine runs its in-engine pure-Rust meshoptimizer 1.3
+port (`meshoptimizer-rs`, scalar build; it replaced the lazy JS/Wasm module
+and produces byte-identical simplifications). The engine checks topology
+and intersections, then checks the written STEP against the original STL.
+A failed attempt retries with the kernel reducer. (Fidelity-BVH reuse is
+**not** on `main` — its experimental branch measured slower and was
+removed.) To test the
 opt-in reducer through the UI, set `window.meshMixRustConfig.meshoptimizer = true`
 before clicking Convert. For a worker-only benchmark, construct
 `new RustEngine({meshoptimizer: true})` and compare against the default worker.
@@ -58,7 +63,7 @@ output and is not committed.
 ## Run the browser converter
 
 ```powershell
-python web/serve.py                       # compressed static server
+cargo run --release --manifest-path rust/mesh-mix-engine/Cargo.toml --bin serve
 # or, for browser-only use:
 python -m http.server 8765 --bind 127.0.0.1
 ```
@@ -68,11 +73,12 @@ stale bundles and start the loopback server. The guide covers both Windows and
 Linux prerequisites, a custom port, and serving existing bundles.
 
 Open <http://127.0.0.1:8765/web/>. No model data leaves the page: the server
-only serves application and Wasm files with GET requests. `web/serve.py`
-serves `mesh_mix_engine_bg.wasm.gz` with `Content-Encoding: gzip` when the
-browser accepts it and revalidates the Wasm on each load. A production static
-host should enable gzip or brotli for `.wasm`; the uncompressed file is about
-9.84 MB, the gzip copy about 3.70 MB.
+only serves application and Wasm files with GET requests. The Rust server
+bin (`rust/mesh-mix-engine/src/bin/serve.rs`, std-only) serves
+`mesh_mix_engine_bg.wasm.gz` with `Content-Encoding: gzip` when the browser
+accepts it and revalidates the Wasm on each load. A production static host
+should enable gzip or brotli for `.wasm`; the uncompressed file is about
+10.31 MB, the gzip copy about 3.87 MB.
 
 Drop an STL on the upload area or open the file picker. The lightweight preview
 appears before conversion and works without WebGPU. Drag or use arrow keys to
@@ -185,6 +191,12 @@ The current measurements are in
 - wavy spline revolution **113.72 → 52.43 s** in Chrome, four CAD faces and **93 MiB** less Wasm memory;
 - historical fixed-count dense bracket `hop.stl` **48 s** native / **75 s** browser: 1.05M → 12k
   triangles, 11,689 faceted faces, judge pass, 20.9 MB STEP.
+- release engine **10,307,095 B raw / 3,872,048 B gzip** including the
+  in-engine pure-Rust meshoptimizer port (+45,450 B gzip vs the 1.3.2
+  JS-lazy build, whose lazy module was 67,671 B raw / 19,873 B gzip and is
+  now removed; opt-in unchanged, `meshoptimizer: true`).
+- many-region screw (17,864 tris): native **292 s → 6.0 s**, browser
+  timeout at 136 s → exported in 74 s as labelled facets (see `PERF.md`).
 
 ## Project layout
 

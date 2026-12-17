@@ -14,7 +14,7 @@ node_modules/
 /web/runtime/
 /.playwright-cli/
 
-# Rust/WASM build output (rebuild with: python web/build_rust.py)
+# Rust/WASM build output (rebuild with: cargo run --release --manifest-path rust/xtask/Cargo.toml -- build)
 /rust/*/target/
 /web/rust-engine/
 /web/gpu-engine/

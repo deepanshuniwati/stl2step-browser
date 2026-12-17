@@ -28,7 +28,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: rust/mesh-mix-engine -> target
+          workspaces: |
+            rust/mesh-mix-engine -> target
+            rust/xtask -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -36,7 +38,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install browser WebAssembly target
-        run: python web/setup_wasm.py --target-only
+        run: cargo run --release --manifest-path rust/xtask/Cargo.toml -- setup --target-only
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -50,13 +52,16 @@ jobs:
         run: npm audit --audit-level=high
 
       - name: Format
-        run: cargo fmt --manifest-path rust/mesh-mix-engine/Cargo.toml -- --check
+        run: |
+          cargo fmt --manifest-path rust/mesh-mix-engine/Cargo.toml -- --check
+          cargo fmt --manifest-path rust/xtask/Cargo.toml -- --check
 
       - name: Audit Rust dependencies
         run: |
           cargo install cargo-audit --version 0.23.0 --locked
           cargo audit --file rust/mesh-mix-engine/Cargo.lock
           cargo audit --file rust/mesh-mix-gpu/Cargo.lock
+          cargo audit --file rust/xtask/Cargo.lock
 
       - name: Rust tests
         run: cargo test --release --manifest-path rust/mesh-mix-engine/Cargo.toml
@@ -65,7 +70,7 @@ jobs:
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
       - name: Build browser Wasm
-        run: python web/build_rust.py
+        run: cargo run --release --manifest-path rust/xtask/Cargo.toml -- build
 
       - name: Prepare test fixtures
         run: python web/tests/prepare_fixtures.py
@@ -79,7 +84,7 @@ jobs:
       - name: Start browser server
         run: |
           ./scripts/run-server.sh --no-setup > server.log 2>&1 &
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 120); do
             if curl -fsS http://127.0.0.1:8765/web/ >/dev/null; then exit 0; fi
             sleep 1
           done
@@ -141,7 +146,7 @@ jobs:
           mkdir -p _site/web _site/.well-known
           cp web/index.html web/app.js web/frame-guard.js web/style.css web/gpu-preview.js web/mesh-preview.js \
              web/rust-engine.js web/rust-worker.js web/favicon.png _site/web/
-          cp -R web/rust-engine web/gpu-engine web/samples web/vendor _site/web/
+          cp -R web/rust-engine web/gpu-engine web/samples _site/web/
           cp LICENSE NOTICE.md THIRD_PARTY_NOTICES.md _site/
           cp .well-known/security.txt _site/.well-known/
           printf '%s\n' '<!doctype html><meta http-equiv="refresh" content="0; url=./web/">' > _site/index.html

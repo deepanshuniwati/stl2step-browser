@@ -34,7 +34,8 @@ In scope:
 
 - cross-site scripting or DOM injection in the UI;
 - a vulnerability in the WASM engine reachable from an untrusted STL;
-- path traversal or unsafe file handling in the local `web/serve.py` server;
+- path traversal or unsafe file handling in the local Rust server
+  (`rust/mesh-mix-engine/src/bin/serve.rs`);
 - leaked credentials or tokens in the repository;
 - a compromised or over-privileged GitHub Actions workflow;
 - a known vulnerability in a shipped Rust/npm dependency.
