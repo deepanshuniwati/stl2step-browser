@@ -104,7 +104,29 @@ Copyright © 2026 Tuna-The-First and Duvdivan.
 
 Releases are numbered `MAJOR.MINOR` (current version in [`VERSION`](VERSION),
 published as GitHub releases). Minor increments mark significant improvements
-merged to `main`; major increments mark breaking changes.
+merged to `main`; major increments mark breaking changes. Patch increments
+mark focused fixes and calibrated refinements on a minor line.
+
+### 1.3.1 — 2026-12-17: tuned opt-in meshoptimizer reducer for dense meshes
+
+- **Optional dense reducer.** Dense closed meshes can now use the
+  vendored meshoptimizer 1.3 simplifier (loaded lazily in the worker)
+  instead of the kernel simplifier. It stays opt-in
+  (`meshoptimizer: false` by default) and reported
+  (`meshoptimizer_status`, `meshoptimizer_ms`,
+  `meshoptimizer_estimated_error`). Every candidate is still checked
+  for closed topology and self-intersections, then judged against the
+  source mesh on its STEP read-back before it is accepted; any failure
+  falls back to the kernel reducer.
+- **Calibrated error scales.** At the raw decimation budget the
+  reducer kept 38,225 faces on the 524,800-triangle lumpy torus versus
+  the kernel's 17,309 (71.5 MB STEP, 891.3 MiB Rust memory). Rust now
+  tries error scales 1.5 then 1.0 of the budget. Measured single runs
+  in Chrome: lumpy torus **12.8 s** (kernel off-control 39.9 s),
+  18,618 faces, 33,694,378 B STEP, 527.3 MiB, judge max 0.0648 mm at
+  0.0542 mm tolerance; the 1,046,556-triangle hop mesh **14.1 s**
+  (kernel 72.8 s), 4,088 simplified triangles, judge-certain. See
+  [`PERF.md`](rust/mesh-mix-engine/PERF.md).
 
 ### 1.3 — 2026-12-16: many-region meshes convert instead of timing out
 

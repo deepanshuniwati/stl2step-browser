@@ -51,6 +51,18 @@ judge headroom. Scale 1.5 matches the kernel's face count and STEP
 size within ~7% at +25% Rust capacity, and its judge still passes with
 certainty 1. The reducer stays opt-in.
 
+Second dense fixture, single runs on 2026-12-17 (hop.stl,
+1,046,556 triangles, genus 2, tolerance 0.0793 mm): kernel off-control
+72.77 s wall, 61.93 s simplify, 8,130 simplified triangles, 13,956,913 B
+STEP, 620.1 MiB, judge max 0.1456 mm / p99 0.0451 mm. Tuned
+meshoptimizer ×1.5 accepted: 14.08 s wall, 1.60 s simplify, 4,088
+simplified triangles, 6,775,615 B STEP, 619.4 MiB, judge max 0.2438 mm
+/ p99 0.0676 mm, certainty 1. OCP reopened both STEPs as single valid
+solids (96,655.7 mm³ vs 96,937.9 mm³). The calibration fitted on the
+torus therefore generalizes as an accepted, judged, materially
+smaller and faster result on hop, at reduced accuracy versus the
+kernel (p99 +50%) — the trade-off the opt-in report fields disclose.
+
 ## Build time
 
 | Build | Time |
