@@ -1,0 +1,14 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Build and launch tooling for STL2STEP Browser (replaces the Python build/serve scripts)"
+publish = false
+
+[dependencies]
+flate2 = "1"
+brotli = "8"
+
+[profile.release]
+opt-level = 3

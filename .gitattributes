@@ -1,3 +1,1 @@
 scripts/run-server.sh text eol=lf
-web/vendor/meshoptimizer/meshopt_simplifier.js text eol=lf
-web/vendor/meshoptimizer/LICENSE.md text eol=lf

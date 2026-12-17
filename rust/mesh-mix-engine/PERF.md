@@ -8,7 +8,10 @@ Playwright CLI; native timings are `mm-convert` on the same files.
 
 This branch carries only the meshoptimizer reducer; `fidelity.rs` is
 unchanged from main (no BVH reuse). The Windows release engine measured
-10,179,049 B raw and 3,826,598 B gzip after Binaryen `-O3`.
+10,179,049 B raw and 3,826,598 B gzip after Binaryen `-O3`. (The lazy JS
+module described here was later replaced by the in-engine Rust port —
+see "Rust meshoptimizer port" below; the numbers in this section are the
+JS-module-era controls.)
 
 The lazy meshoptimizer 1.3.0 module is 67,671 B raw and 19,873 B gzip
 (level 9), including its embedded Wasm. The browser reducer proposes a mesh
@@ -63,6 +66,47 @@ torus therefore generalizes as an accepted, judged, materially
 smaller and faster result on hop, at reduced accuracy versus the
 kernel (p99 +50%) — the trade-off the opt-in report fields disclose.
 
+## Rust meshoptimizer port (post-1.3.2 tree, 2026-12-17)
+
+The vendored JS/Wasm simplifier module (67,671 B raw / 19,873 B gzip,
+loaded lazily by the worker) is replaced by the pure-Rust
+`meshoptimizer-rs` 0.2.20 crate (scalar build: `default-features = false`
+plus `std`, no `simd` feature) called directly from `guarded_facets.rs`
+with identical settings: origin-relative f32 positions, target index
+count 0 (error-only), `ERROR_ABSOLUTE | REGULARIZE_LIGHT`, target error
+= budget × scale (1.5, then 1.0). Topology, self-intersection, STEP
+read-back volume and fidelity guards are unchanged, as are all report
+fields. The async JS-callback plumbing (`convert_with_meshoptimizer`
+taking a JS `Function` and returning a Promise) is gone; the pipeline is
+synchronous again.
+
+Spot-checks (known answers from the JS runs above): `cargo test
+--release` passes (101 tests, including a new `guarded_facets` unit test
+asserting budget/topology on a subdivided cube), and the `browser-dense`
+suite's meshoptimizer torus STEP is still exactly **33,694,378 B** —
+byte-identical output to the JS module's runs, as the port claims.
+Bundle: **10,307,095 B raw / 3,872,048 B gzip** (+128,046 B raw /
++45,450 B gzip vs the JS-lazy engine), minus the removed lazy module
+(67,671 B / 19,873 B gzip): when the reducer is enabled, net transfer is
++25,577 B gzip; when it is not, everyone pays the +45,450 B gzip. The
+reducer stays opt-in.
+
+The local development server is likewise Rust now
+(`rust/mesh-mix-engine/src/bin/serve.rs`, std-only native bin): same
+allowlist, CSP/security headers, loopback-Host check and
+precompressed-Wasm negotiation as `serve.py`, verified side by side
+(statuses, headers, lengths, 304 handling) before the Python server was
+deleted. The build/launcher orchestration is Rust too now: the `xtask`
+crate (`rust/xtask/`) replaces `start_server.py`, `build_rust.py` and
+`setup_wasm.py`, and both launchers exec `cargo run ... xtask`. Its
+bundles match the Python build's raw Wasm sizes exactly (engine
+10,307,095 B, GPU 232,975 B); gzip differs by <0.03% (miniz_oxide vs
+zlib: engine 3,872,377 B, GPU 98,268 B) and `.wasm.br` sidecars are now
+always written (engine 2,812,747 B at brotli quality 11 — the local
+server prefers them, so browser transfer drops below the gzip figures).
+Python remains only for test tooling (fixture preparation, OCP
+validator).
+
 ## Build time
 
 | Build | Time |
@@ -73,7 +117,7 @@ kernel (p99 +50%) — the trade-off the opt-in report fields disclose.
 | Same rebuild, without `--lib` (six native bins linked for wasm) | **110s** |
 | Longest single dependency (`ogeom-fillet`) | **147s** |
 
-The Wasm build only needs the library. `web/build_rust.py` now passes
+The Wasm build only needs the library. `xtask build` now passes
 `--lib`, so the native `mm-convert`, `judge` and research probes are not
 compiled or linked for `wasm32`. The dependency build is the remaining floor;
 `ogeom-fillet` is the critical path.
@@ -125,8 +169,7 @@ but compresses away to about 0.19 MB over the wire. If a host serves the Wasm
 raw, `wasm-opt` saves the full 2.47 MB; if it serves gzip/brotli, the larger
 win is enabling compression at all (12.6 MB → 3.69 MB).
 
-`web/build_rust.py` writes `.wasm.gz` and, when Python's `brotli` module is
-present, `.wasm.br`. `web/serve.py` chooses `.br`/`.gz` from
+`xtask build` writes `.wasm.gz` and `.wasm.br` sidecars. The Rust server bin (`src/bin/serve.rs`) chooses `.br`/`.gz` from
 `Accept-Encoding`, sends `application/wasm`, `Content-Encoding`, `Vary` and
 a revalidating cache header. A production static host should do the same.
 

@@ -18,7 +18,7 @@ done
 
 if (( help )); then
   echo "Usage: ./scripts/run-server.sh [--install-prerequisites] [--no-setup | --rebuild] [--port N]"
-  echo "--install-prerequisites installs Python, a native compiler and Rustup as needed."
+  echo "--install-prerequisites installs a native compiler and Rustup as needed."
   exit 0
 fi
 
@@ -27,30 +27,19 @@ if (( install && no_setup )); then
   exit 2
 fi
 
-find_python() {
-  local exe
-  for exe in python3 python; do
-    if command -v "$exe" >/dev/null && "$exe" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
-      printf '%s\n' "$exe"
-      return
-    fi
-  done
-  return 1
-}
-
 install_prerequisites() {
   local -a sudo_cmd=()
   if (( EUID != 0 )); then
     sudo_cmd=(sudo)
   fi
-  if ! find_python >/dev/null || ! command -v cc >/dev/null || ! command -v curl >/dev/null; then
+  if ! command -v cc >/dev/null || ! command -v curl >/dev/null; then
     if command -v apt-get >/dev/null; then
       "${sudo_cmd[@]}" apt-get update
-      "${sudo_cmd[@]}" apt-get install -y python3 build-essential curl ca-certificates
+      "${sudo_cmd[@]}" apt-get install -y build-essential curl ca-certificates
     elif command -v dnf >/dev/null; then
-      "${sudo_cmd[@]}" dnf install -y python3 gcc gcc-c++ make curl ca-certificates
+      "${sudo_cmd[@]}" dnf install -y gcc gcc-c++ make curl ca-certificates
     else
-      echo "Install Python 3.10+, a native C toolchain and curl using your distribution's package manager." >&2
+      echo "Install a native C toolchain and curl using your distribution's package manager." >&2
       return 1
     fi
   fi
@@ -70,8 +59,9 @@ export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 if (( install )); then
   install_prerequisites
 fi
-if ! python="$(find_python)"; then
-  echo "Install Python 3.10+, or rerun with --install-prerequisites on Debian/Ubuntu or a dnf-based distribution." >&2
+if ! command -v cargo >/dev/null; then
+  echo "Cargo is required. Install Rust through rustup, or rerun with --install-prerequisites." >&2
   exit 1
 fi
-exec "$python" "$root/scripts/start_server.py" "${args[@]}"
+cargo build --release --manifest-path "$root/rust/xtask/Cargo.toml"
+exec "$root/rust/xtask/target/release/xtask" "${args[@]}"

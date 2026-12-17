@@ -6,14 +6,13 @@ use super::{
     faceted_options, write_checked_step,
 };
 use crate::fidelity::{JudgeOptions, Verdict, judge};
-use js_sys::{Float32Array, Function, Promise, Uint32Array};
+use meshoptimizer_rs::{Positions, SimplifyOptions, SimplifySettings, Workspace, simplify};
 use ogeom::algo::{MeshSolid, MeshSolidOptions};
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
 use ogeom::io::StepImport;
 use ogeom::mesh::{Deflection, self_intersections, triangulate};
 use ogeom::topo::Triangulation;
-use wasm_bindgen::{JsCast, JsValue};
 use web_time::Instant;
 
 pub(super) struct GuardedFacets {
@@ -37,19 +36,18 @@ pub(super) struct GuardedFacets {
 /// back to the kernel reducer.
 pub(super) const ERROR_SCALES: [f64; 2] = [1.5, 1.0];
 
-pub(super) async fn reduce(
+pub(super) fn reduce(
     source: &Triangulation,
     topology: MeshTopology,
     budget: f64,
     error_scale: f64,
-    simplify: &Function,
 ) -> Result<(Triangulation, f64), &'static str> {
     let target_error = budget * error_scale;
     let origin = source.positions[0];
-    let positions: Vec<_> = source
+    let positions: Vec<[f32; 3]> = source
         .positions
         .iter()
-        .flat_map(|point| {
+        .map(|point| {
             [
                 (point.x - origin.x) as f32,
                 (point.y - origin.y) as f32,
@@ -57,39 +55,40 @@ pub(super) async fn reduce(
             ]
         })
         .collect();
-    if !positions.iter().all(|coordinate| coordinate.is_finite()) {
+    if !positions
+        .iter()
+        .flat_map(|point| point.iter())
+        .all(|coordinate| coordinate.is_finite())
+    {
         return Err("coordinate_range");
     }
-    let positions_js = Float32Array::from(positions.as_slice());
-    drop(positions);
-    let indices_js = Uint32Array::from(source.triangles.as_flattened());
-    let result = simplify
-        .call3(
-            &JsValue::NULL,
-            &indices_js,
-            &positions_js,
-            &JsValue::from_f64(target_error),
-        )
-        .and_then(JsValue::dyn_into::<Promise>)
-        .map_err(|_| "module_unavailable")?
-        .await
-        .map_err(|_| "module_unavailable")?;
-    let result = result
-        .dyn_into::<js_sys::Array>()
-        .map_err(|_| "invalid_result")?;
-    let indices = result
-        .get(0)
-        .dyn_into::<Uint32Array>()
-        .map_err(|_| "invalid_result")?;
-    let error = result.get(1).as_f64().ok_or("invalid_result")?;
+    let indices: Vec<u32> = source.triangles.iter().flatten().copied().collect();
+    // Pure-Rust meshoptimizer 1.3 (scalar build, no `simd` feature):
+    // byte-identical simplification to the former browser Wasm module,
+    // with the same absolute-error, light-regularization settings and a
+    // zero target index count (error-only reduction, as before).
+    let settings = SimplifySettings {
+        target_index_count: 0,
+        target_error: target_error as f32,
+        options: SimplifyOptions::ERROR_ABSOLUTE | SimplifyOptions::REGULARIZE_LIGHT,
+    };
+    let mut workspace = Workspace::default();
+    let simplified = simplify(
+        &indices,
+        Positions::from_packed(&positions),
+        settings,
+        &mut workspace,
+    )
+    .map_err(|_| "reducer_error")?;
+    let error = f64::from(simplified.error);
     if !(0.0..=target_error).contains(&error) {
         return Err("estimated_error_budget");
     }
-    let count = indices.length() as usize;
+    let count = simplified.indices.len();
     if count == 0 || count % 3 != 0 || count / 3 > MAX_FACET_TRIANGLES {
         return Err("triangle_budget");
     }
-    let mesh = compact(source, &indices.to_vec()).ok_or("invalid_indices")?;
+    let mesh = compact(source, &simplified.indices).ok_or("invalid_indices")?;
     if closed_topology(&mesh) != Some(topology) {
         return Err("topology");
     }
@@ -184,4 +183,77 @@ pub(super) fn verify(
         tessellated,
         estimated_error,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ogeom::math::Point;
+    use std::collections::HashMap;
+
+    /// A welded subdivided cube surface (20 mm), `n` cells per edge.
+    fn subdivided_cube(n: i32) -> Triangulation {
+        let mut mesh = Triangulation::new();
+        let mut index_of: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        let mut vertex = |p: (i32, i32, i32), mesh: &mut Triangulation| {
+            *index_of.entry(p).or_insert_with(|| {
+                mesh.positions.push(Point::new(
+                    p.0 as f64 * 20.0 / n as f64,
+                    p.1 as f64 * 20.0 / n as f64,
+                    p.2 as f64 * 20.0 / n as f64,
+                ));
+                (mesh.positions.len() - 1) as u32
+            })
+        };
+        // Outward-oriented (origin, du, dv) per face (normal = du x dv)
+        // so shared edges are consistently directed, as a welded closed
+        // mesh requires.
+        let faces: [((i32, i32, i32), (i32, i32, i32), (i32, i32, i32)); 6] = [
+            ((0, 0, 0), (0, 1, 0), (1, 0, 0)),
+            ((0, 0, n), (1, 0, 0), (0, 1, 0)),
+            ((0, 0, 0), (1, 0, 0), (0, 0, 1)),
+            ((n, n, 0), (-1, 0, 0), (0, 0, 1)),
+            ((0, n, 0), (0, -1, 0), (0, 0, 1)),
+            ((n, 0, 0), (0, 1, 0), (0, 0, 1)),
+        ];
+        for (origin, du, dv) in faces {
+            let at = |i: i32, j: i32| {
+                (
+                    origin.0 + i * du.0 + j * dv.0,
+                    origin.1 + i * du.1 + j * dv.1,
+                    origin.2 + i * du.2 + j * dv.2,
+                )
+            };
+            for j in 0..n {
+                for i in 0..n {
+                    let a = vertex(at(i, j), &mut mesh);
+                    let b = vertex(at(i + 1, j), &mut mesh);
+                    let c = vertex(at(i + 1, j + 1), &mut mesh);
+                    let d = vertex(at(i, j + 1), &mut mesh);
+                    mesh.triangles.push([a, b, c]);
+                    mesh.triangles.push([a, c, d]);
+                }
+            }
+        }
+        mesh
+    }
+
+    #[test]
+    fn rust_reducer_respects_budget_and_topology() {
+        let mesh = subdivided_cube(10);
+        let topology = closed_topology(&mesh).expect("closed cube topology");
+        assert_eq!(topology.shells, 1);
+        let (reduced, error) = reduce(&mesh, topology, 2.0, 1.5).expect("reduction succeeds");
+        assert!(
+            error <= 3.0 * 1.001,
+            "estimated error {error} exceeds budget"
+        );
+        assert!(
+            reduced.triangles.len() < mesh.triangles.len(),
+            "expected fewer triangles, got {} of {}",
+            reduced.triangles.len(),
+            mesh.triangles.len()
+        );
+        assert_eq!(closed_topology(&reduced), Some(topology));
+    }
 }

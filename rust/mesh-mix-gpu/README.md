@@ -32,7 +32,7 @@ Playwright CLI. See the [benchmark results](../mesh-mix-engine/PERF.md).
 From the repository root:
 
 ```powershell
-.\web\runtime\native\Scripts\python.exe web/build_rust.py
+cargo run --release --manifest-path rust/xtask/Cargo.toml -- build
 ```
 
 This emits:

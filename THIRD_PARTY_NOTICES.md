@@ -9,7 +9,7 @@ software, each under its own license.
 | Software | Used for | License |
 |---|---|---|
 | [ogeom](https://github.com/gilbertorconde/ogeom-rs) 0.24.3 and its `ogeom-*` crates | Pure-Rust B-rep kernel, mesh-to-solid recognition, STEP/STL I/O | LGPL-2.1-only (a derivative work of Open CASCADE Technology) |
-| [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3.0 | Optional Wasm mesh simplification | [MIT](web/vendor/meshoptimizer/LICENSE.md) |
+| [meshoptimizer-rs](https://github.com/Tavrin/meshoptimizer-rs) 0.2.20 | Optional in-engine mesh simplification (pure-Rust port of meshoptimizer 1.3, scalar build) | MIT |
 | [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) 0.2.130 | Rust-to-Wasm JavaScript bindings | MIT OR Apache-2.0 |
 | [js-sys](https://github.com/rustwasm/wasm-bindgen/tree/main/crates/js-sys) 0.3 | Browser callbacks | MIT OR Apache-2.0 |
 | [wasm-bindgen-futures](https://github.com/rustwasm/wasm-bindgen/tree/main/crates/wasm-bindgen-futures) 0.4 | Async WebGPU setup | MIT OR Apache-2.0 |
@@ -39,7 +39,7 @@ crate carries its own license text in the Cargo registry. The generated
 | [Binaryen](https://github.com/WebAssembly/binaryen) (`wasm-opt`) | Release size optimization | Apache-2.0 |
 | [Playwright](https://playwright.dev/) | Browser acceptance tests | Apache-2.0 |
 | [Node.js](https://nodejs.org/) | Running the build/test CLI | MIT |
-| [Python](https://www.python.org/) | Wasm build script and fixture preparation | Python Software Foundation License |
+| [Python](https://www.python.org/) | Fixture preparation and STEP validation (tests only) | Python Software Foundation License |
 
 The browser app does not bundle Python, Open CASCADE, PySide/Qt or any other
 desktop runtime.

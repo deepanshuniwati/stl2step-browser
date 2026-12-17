@@ -10,7 +10,46 @@ Convert STL files to STEP for your CAD tools. Preview the mesh, check its size, 
 
 The Rust geometry engine compiles to WebAssembly and runs in a browser worker. Your STL stays on your device, and you can keep rotating the preview while the engine reconstructs CAD faces, checks the result against the input mesh, and reads the exported STEP back for verification.
 
-The measured release build was **3.69 MB with gzip** for the conversion engine and **97 KB with gzip** for the optional GPU preview module. A smaller download uses less data and can get the engine ready sooner on a slow connection.
+The measured current release build is **3.87 MB with gzip** (10,307,095 B raw / 3,872,048 B gzip, after Binaryen `-O3`) for the conversion engine and **97 KB with gzip** for the optional GPU preview module. The optional meshoptimizer reducer is now a pure-Rust port (`meshoptimizer-rs`) compiled into the engine and only runs when that opt-in is enabled; the tagged 1.3.2 build instead carried it as a separate lazy JS module (engine 10,179,049 B raw / 3,826,598 B gzip, plus 67,671 B raw / 19,873 B gzip when enabled). A smaller download uses less data and can get the engine ready sooner on a slow connection. This supersedes the 3.69 MB figure quoted for the pre-meshoptimizer 1.3 bundle (9,848,491 B raw / 3,698,047 B gzip).
+
+## Latest build — 1.3.2 (2026-12-17), and how it has improved since 1.0
+
+The shipped version on `main` is **1.3.2** ([`VERSION`](VERSION), tag
+`v1.3.2`). 1.3.2 is a verification release with no behaviour change from
+1.3.1: the merged tree was retested end to end (`cargo test --release`:
+100 passed, all 11 core browser suites, and the Open CASCADE STEP
+validator). The gains below accumulated over 1.1–1.3.1. Numbers are
+measured single runs unless a paired control is stated; see
+[`PERF.md`](rust/mesh-mix-engine/PERF.md) for methodology and raw tables.
+
+| Case | Before / kernel control | Now (1.3.2) |
+|---|---|---|
+| Dense two-hole plate, 602,560 tris | 373.6 s native engine / 285 s browser, 14 faceted faces | **7.6 s native / ~5 s Chrome**, exact planar reconstruction, same 14 faces, both 0.8 mm holes kept |
+| Threaded screw, 17,864 tris / 8,444 regions | 292 s native; browser timed out at 136 s in “recognising surfaces” | **6.0 s native; browser exported in 74 s**, labelled faceted and judged |
+| Wavy wall spline revolution, 50,820 tris | 113.72 s Chrome, 958.9 MiB Wasm | **52.43 s, 865.9 MiB (−93 MiB)**, editable surface of revolution, 4 CAD faces |
+| Lumpy torus, 524,800 tris (kernel, default) | 48.02 s Chrome | **38.06 s** (STEP read-back volume reuse: volume step 6,947.6 ms → 2.0 ms), byte-identical STEP |
+| Lumpy torus, opt-in meshoptimizer ×1.5 | 39.93 s kernel control, 27.90 s simplifying | **12.88 s, 0.47 s simplifying**, 18,618 faces / 33,694,378 B STEP — at 527.3 vs 423.1 MiB Rust capacity and judge max 0.0648 mm (tolerance 0.0542 mm, certainty 1) |
+| Genus-2 `hop.stl`, 1,046,556 tris, opt-in meshoptimizer | 72.77 s kernel control, 13,956,913 B STEP | **14.08 s**, 6,775,615 B STEP; judge pass at reduced accuracy (p99 0.0676 vs 0.0451 mm) — disclosed in the report |
+| Dense box, 1,000,000 tris | 6.48 s browser / 3.22 s native | **2.38 s browser / 0.94 s native**, analytic 6-face box |
+| GPU preflight read-back, 1.2M tris | 9.6 MB statistics | **~0.30 MB** (64-triangle workgroup reduction); conversion starts after upload without waiting for the statistics |
+
+What did **not** change: every exported STEP is still read back and
+two-way judged against the original mesh (topology, volume and fidelity),
+results that fail are labelled or rejected instead of silently degraded,
+and the meshoptimizer path stays opt-in (`meshoptimizer: false` by
+default) with kernel fallback on any failed candidate. Engine transfer
+size from the 1.0-era build fell from 12,565,851 B raw to
+**10,179,049 B raw / 3,826,598 B gzip** in tagged 1.3.2; the current tree,
+with the reducer compiled in as pure Rust, is 10,307,095 B raw /
+3,872,048 B gzip and the lazy JS module is gone.
+
+> **Removed experiments:** the fidelity-BVH-reuse and hybrid
+> WebGPU-reducer branches were evaluated and not shipped (BVH reuse turned
+> out slower on current `main`; both predated the tuned 1.3.1 error
+> scales), and have since been deleted. The meshoptimizer rows above are
+> unchanged by the Rust port: the lumpy-torus STEP is still exactly
+> 33,694,378 B, byte-identical to the JS-reducer runs. The local server is
+> now also a Rust binary (`src/bin/serve.rs`) instead of Python.
 
 ## Convert a file
 
@@ -55,7 +94,7 @@ Open **[http://127.0.0.1:8765/web/](http://127.0.0.1:8765/web/)** and try the sa
 <details>
 <summary>Local setup and build options</summary>
 
-- **Windows setup** uses winget to install missing Python, Visual C++ Build Tools and Rustup. If PowerShell blocks the launcher, use the process-level command in the [Windows setup guide](AGENTS.md#host-requirements).
+- **Windows setup** uses winget to install missing Visual C++ Build Tools and Rustup. If PowerShell blocks the launcher, use the process-level command in the [Windows setup guide](AGENTS.md#host-requirements).
 - **Linux setup** supports Debian, Ubuntu and dnf-based distributions. The [host requirements](AGENTS.md#host-requirements) also cover manual setup.
 - The launchers build missing or stale WebAssembly bundles. Node.js 22+ with npm enables the pinned build optimizer and browser test tools. Configuration is via flags, including `-Port` on Windows and `--port` on Linux. See the [launcher options](AGENTS.md#start-the-app).
 - See the [build and test guide](web/README.md) for manual builds and browser acceptance tests. See [AGENTS.md](AGENTS.md) for architecture, contributor guidance, and the conversion lifecycle.
@@ -66,7 +105,7 @@ Open **[http://127.0.0.1:8765/web/](http://127.0.0.1:8765/web/)** and try the sa
 <summary>Conversion engine, limits, and verification</summary>
 
 - The app runs Rust compiled to WebAssembly in a browser worker. It uses the [ogeom B-rep kernel](https://github.com/gilbertorconde/ogeom-rs) to recover supported CAD surfaces, repair common mesh issues, check fidelity against the input, and read back each exported STEP.
-- The experimental browser-side meshoptimizer reducer can be enabled for dense curved conversion benchmarks. The engine checks the exported candidate against the original mesh and retries with the kernel reducer if the candidate fails.
+- The experimental in-engine pure-Rust meshoptimizer reducer (`meshoptimizer-rs`, a scalar port of meshoptimizer 1.3) can be enabled for dense curved conversion benchmarks. Since 1.3.1 it tries calibrated error scales 1.5 then 1.0 of the decimation budget; the engine checks topology, self-intersections, STEP read-back volume and the exported candidate against the original mesh, and retries with the kernel reducer if a candidate fails. It is opt-in (`meshoptimizer: false` by default) and its status, time and estimated error are reported.
 - The picker accepts ASCII and binary STL files up to 60 MB, or about 1.2 million binary triangles. The lightweight preview works without WebGPU. Shaded preview is available when WebGPU can render the mesh.
 - Dense planar parts can recover planar faces directly. Eligible meshes can also simplify into faceted solids within an error budget. On the documented 602,560-triangle plate, planar reconstruction kept 14 CAD faces and both 0.8 mm through-holes. [Benchmarks and methodology](rust/mesh-mix-engine/PERF.md)
 - For a full turn with planar ends, a cylindrical wall, and a smooth opposite wall, the engine can fit a spline meridian and export an editable surface of revolution. The fitted solid passes the same fidelity and STEP read-back checks.

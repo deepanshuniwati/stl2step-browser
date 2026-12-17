@@ -405,28 +405,16 @@ fn convert_without_optimizer(
     progress: &mut dyn FnMut(&str),
     preview: Option<&mut Vec<f32>>,
 ) -> Result<(Vec<u8>, String), String> {
-    use std::task::{Context, Poll, Waker};
-
-    // The pipeline can suspend only when it calls the browser's optimizer.
-    let mut conversion = std::pin::pin!(convert_scaled_stl(
-        bytes, hint, scale, progress, preview, None
-    ));
-    match conversion
-        .as_mut()
-        .poll(&mut Context::from_waker(Waker::noop()))
-    {
-        Poll::Ready(result) => result,
-        Poll::Pending => Err("Conversion without a browser optimizer suspended.".into()),
-    }
+    convert_scaled_stl(bytes, hint, scale, progress, preview, false)
 }
 
-async fn convert_scaled_stl(
+fn convert_scaled_stl(
     bytes: &[u8],
     hint_json: &str,
     mm_per_unit: f64,
     progress: &mut dyn FnMut(&str),
     preview: Option<&mut Vec<f32>>,
-    optimizer: Option<&js_sys::Function>,
+    use_meshoptimizer: bool,
 ) -> Result<(Vec<u8>, String), String> {
     let total_start = Instant::now();
     let mut timings = Timings::default();
@@ -598,19 +586,13 @@ async fn convert_scaled_stl(
     let decimation_budget = judge_tolerance;
     if let Some(topology) = dense_topology.filter(|_| hinted.is_none()) {
         progress("simplifying dense mesh");
-        let optimized = if let Some(optimizer) = optimizer.filter(|_| topology.shells == 1) {
+        let optimized = if use_meshoptimizer && topology.shells == 1 {
             let mut optimized = None;
             let mut attempts_ms = 0.0;
             for error_scale in guarded_facets::ERROR_SCALES {
                 let attempt = Instant::now();
-                let candidate = guarded_facets::reduce(
-                    &mesh,
-                    topology,
-                    decimation_budget,
-                    error_scale,
-                    optimizer,
-                )
-                .await;
+                let candidate =
+                    guarded_facets::reduce(&mesh, topology, decimation_budget, error_scale);
                 timings.simplify_ms += elapsed_ms(attempt);
                 let result = candidate.and_then(|(reduced, error)| {
                     guarded_facets::verify(
@@ -1201,37 +1183,35 @@ pub fn convert_with_units(
         .map_err(|error| JsValue::from_str(&error))
 }
 
-/// Browser worker entry point with a lazily loaded dense reducer.
+/// Browser worker entry point with the in-engine dense reducer enabled.
+/// The reducer is pure Rust (`meshoptimizer-rs`), so this entry point is
+/// synchronous like `convert_with_units`; the opt-in flag only selects
+/// which reducer a dense candidate attempts first.
 #[wasm_bindgen]
 pub fn convert_with_meshoptimizer(
-    bytes: Vec<u8>,
+    bytes: &[u8],
     progress: js_sys::Function,
-    hint: String,
+    hint: &str,
     mm_per_unit: f64,
-    optimizer: js_sys::Function,
-) -> js_sys::Promise {
-    js_sys::futures::future_to_promise(async move {
-        let mut report = |stage: &str| {
-            let _ = progress.call1(&JsValue::NULL, &JsValue::from_str(stage));
-        };
-        let mut preview = Vec::new();
-        let (step, report) = convert_scaled_stl(
-            &bytes,
-            &hint,
-            mm_per_unit,
-            &mut report,
-            Some(&mut preview),
-            Some(&optimizer),
-        )
-        .await
-        .map_err(|error| JsValue::from_str(&error))?;
-        Ok(Conversion {
-            step,
-            report,
-            preview,
-        }
-        .into())
+) -> Result<Conversion, JsValue> {
+    let mut report = |stage: &str| {
+        let _ = progress.call1(&JsValue::NULL, &JsValue::from_str(stage));
+    };
+    let mut preview = Vec::new();
+    convert_scaled_stl(
+        bytes,
+        hint,
+        mm_per_unit,
+        &mut report,
+        Some(&mut preview),
+        true,
+    )
+    .map(|(step, report)| Conversion {
+        step,
+        report,
+        preview,
     })
+    .map_err(|error| JsValue::from_str(&error))
 }
 
 #[cfg(test)]
