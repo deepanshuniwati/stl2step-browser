@@ -1,6 +1,6 @@
 # STL2STEP Browser
 
-Convert STL files to STEP for your CAD tools. Preview the mesh, check its size, and download the converted solid. **Your files stay on your device.**
+Convert STL meshes to STEP solids in your browser. Preview the mesh, check its dimensions, and download a STEP file for your CAD tools. **Your files stay on your device.**
 
 **[Open the browser app →](https://deepanshuniwati.github.io/stl2step-browser/web/)**
 
@@ -10,19 +10,23 @@ Convert STL files to STEP for your CAD tools. Preview the mesh, check its size, 
 
 The Rust geometry engine compiles to WebAssembly and runs in a browser worker. Your STL stays on your device, and you can keep rotating the preview while the engine reconstructs CAD faces, checks the result against the input mesh, and reads the exported STEP back for verification.
 
-The measured current release build is **3.89 MB with gzip** (10,426,938 B raw / 3,889,057 B gzip, after Binaryen `-O2`) for the conversion engine and **98 KB with gzip** for the optional GPU preview module. The optional meshoptimizer reducer is now a pure-Rust port (`meshoptimizer-rs`) compiled into the engine and only runs when that opt-in is enabled; the tagged 1.3.2 build instead carried it as a separate lazy JS module (engine 10,179,049 B raw / 3,826,598 B gzip, plus 67,671 B raw / 19,873 B gzip when enabled). A smaller download uses less data and can get the engine ready sooner on a slow connection. This supersedes the 3.69 MB figure quoted for the pre-meshoptimizer 1.3 bundle (9,848,491 B raw / 3,698,047 B gzip).
+The measured 1.4 build transfers **3.89 MB with gzip** for the conversion engine and **99 KB with gzip** for the optional GPU preview module. The dense-mesh reducer is compiled into the engine and runs when you enable it.
 
-## Latest build — 1.3.2 (2026-12-17), and how it has improved since 1.0
+## What’s new in 1.4
 
-The shipped version on `main` is **1.3.2** ([`VERSION`](VERSION), tag
-`v1.3.2`). 1.3.2 is a verification release with no behaviour change from
-1.3.1: the merged tree was retested end to end (`cargo test --release`:
-100 passed, all 11 core browser suites, and the Open CASCADE STEP
-validator). The gains below accumulated over 1.1–1.3.1. Numbers are
-measured single runs unless a paired control is stated; see
-[`PERF.md`](rust/mesh-mix-engine/PERF.md) for methodology and raw tables.
+- **Faster repeat builds.** In a local Windows comparison, an unchanged release build dropped from 4 min 13 s on 1.3.2 to 0.31–0.37 s on 1.4. The `-Fast` profile took 0.30–0.34 s on unchanged builds.
+- **Automatic bundle recovery.** A corrupt optimizer cache entry is regenerated, and the normal launcher checks generated JavaScript, Wasm, and compressed files before serving them.
+- **Rust local tooling.** The Windows and Linux launchers use Rust for the Wasm build and local server. Running the app locally no longer requires Python.
+- **In-engine dense reducer.** The opt-in meshoptimizer path runs inside the Rust/Wasm engine. The 524,800-triangle torus produced the same STEP geometry and fidelity result as 1.3.2 in local Chrome testing.
 
-| Case | Before / kernel control | Now (1.3.2) |
+[Release notes](https://github.com/deepanshuniwati/stl2step-browser/releases/tag/v1.4) · [Benchmarks and methodology](rust/mesh-mix-engine/PERF.md)
+
+<details>
+<summary>Selected benchmarks through 1.3.2</summary>
+
+These figures are historical single runs unless a paired control is stated.
+
+| Case | Before / kernel control | Measured through 1.3.2 |
 |---|---|---|
 | Dense two-hole plate, 602,560 tris | 373.6 s native engine / 285 s browser, 14 faceted faces | **7.6 s native / ~5 s Chrome**, exact planar reconstruction, same 14 faces, both 0.8 mm holes kept |
 | Threaded screw, 17,864 tris / 8,444 regions | 292 s native; browser timed out at 136 s in “recognising surfaces” | **6.0 s native; browser exported in 74 s**, labelled faceted and judged |
@@ -33,23 +37,7 @@ measured single runs unless a paired control is stated; see
 | Dense box, 1,000,000 tris | 6.48 s browser / 3.22 s native | **2.38 s browser / 0.94 s native**, analytic 6-face box |
 | GPU preflight read-back, 1.2M tris | 9.6 MB statistics | **~0.30 MB** (64-triangle workgroup reduction); conversion starts after upload without waiting for the statistics |
 
-What did **not** change: every exported STEP is still read back and
-two-way judged against the original mesh (topology, volume and fidelity),
-results that fail are labelled or rejected instead of silently degraded,
-and the meshoptimizer path stays opt-in (`meshoptimizer: false` by
-default) with kernel fallback on any failed candidate. Engine transfer
-size from the 1.0-era build fell from 12,565,851 B raw to
-**10,179,049 B raw / 3,826,598 B gzip** in tagged 1.3.2; the current tree,
-with the reducer compiled in as pure Rust, is 10,426,938 B raw /
-3,889,057 B gzip and the lazy JS module is gone.
-
-> **Removed experiments:** the fidelity-BVH-reuse and hybrid
-> WebGPU-reducer branches were evaluated and not shipped (BVH reuse turned
-> out slower on current `main`; both predated the tuned 1.3.1 error
-> scales), and have since been deleted. The meshoptimizer rows above are
-> unchanged by the Rust port: the lumpy-torus STEP is still exactly
-> 33,694,378 B, byte-identical to the JS-reducer runs. The local server is
-> now also a Rust binary (`src/bin/serve.rs`) instead of Python.
+</details>
 
 ## Convert a file
 
@@ -145,6 +133,11 @@ Releases are numbered `MAJOR.MINOR` (current version in [`VERSION`](VERSION),
 published as GitHub releases). Minor increments mark significant improvements
 merged to `main`; major increments mark breaking changes. Patch increments
 mark focused fixes and calibrated refinements on a minor line.
+
+### 1.4 — 2026-12-18
+
+- Added incremental Wasm builds, cache verification and automatic bundle recovery.
+- Moved local build and server tooling to Rust and compiled the opt-in dense reducer into the engine.
 
 ### 1.3.2 — 2026-12-17: independent retest of the tuned reducer on merged `main`
 
