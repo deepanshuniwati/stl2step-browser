@@ -38,7 +38,10 @@ build in parallel, and per-crate stamps under `target/xtask/` make a
 no-change rebuild skip bindgen/`wasm-opt`/compression entirely (measured
 0.4 s on 2026-12-18, single run); after outputs are deleted, a
 content-addressed `wasm-opt` cache under `target/xtask-cache/` avoids
-re-optimizing (measured ~17 s). The release output is post-processed with
+re-optimizing when the cached bytes match their fingerprint (historically
+~17 s). The normal launcher verifies the generated JS, Wasm and compressed
+copies against their stamps and rebuilds when they differ.
+The release output is post-processed with
 the pinned `wasm-opt -O2` from `node_modules` when binaryen is installed,
 otherwise the wasm-bindgen name section is stripped. A release build also
 writes `.wasm.gz` and `.wasm.br` copies for the local server (brotli

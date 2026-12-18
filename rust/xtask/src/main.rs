@@ -254,13 +254,15 @@ fn stamp_path(crate_dir: &Path, name: &str) -> PathBuf {
 fn opt_cache_path(crate_dir: &Path, name: &str, key: &str) -> PathBuf {
     crate_dir
         .join("target/xtask-cache")
-        .join(format!("{name}-{key}.wasm"))
+        .join(format!("{name}-{key}.cache"))
 }
 
 /// Manual stamp-format version. Bump whenever post-processing logic
 /// changes in a way the tokens below cannot express (e.g. the
 /// name-strip algorithm), so old stamps can never false-hit.
-const STAMP_VERSION: u32 = 2;
+// Version 2 could stamp a broken bundle restored from an unchecked cache.
+const STAMP_VERSION: u32 = 3;
+const WASM_HEADER: &[u8] = b"\0asm\x01\0\0\0";
 
 /// Input-side stamp prefix: everything that determines the bundle
 /// outputs for a crate, plus the cargo Wasm fingerprint it was built
@@ -309,9 +311,11 @@ fn stamp_matches(
     if stamp_token(stored, "opt") != Some(want_opt) {
         return false;
     }
-    // Verify every output artifact still hashes to what the stamp
-    // recorded, so a truncated/tampered sidecar or glue file can
-    // never be skipped over indefinitely.
+    outputs_match_stamp(stored, out, name, compress_wasm)
+}
+
+/// Check the same generated files before skipping a build or serving them.
+fn outputs_match_stamp(stored: &str, out: &Path, name: &str, compress_wasm: bool) -> bool {
     let recorded = |token: &str, file: PathBuf| -> bool {
         stamp_token(stored, token)
             .map(|want| hash_file(&file).map(|h| h == want).unwrap_or(false))
@@ -538,11 +542,18 @@ fn store_opt_cache(cache: &Path, built: &Path, name: &str) {
     if std::fs::create_dir_all(parent).is_err() {
         return;
     }
-    let tmp = parent.join(format!(
-        ".tmp-{}",
-        cache.file_name().unwrap_or_default().to_string_lossy()
-    ));
-    if std::fs::copy(built, &tmp).is_err() || std::fs::rename(&tmp, cache).is_err() {
+    let tmp = cache.with_extension(format!("{}.tmp", std::process::id()));
+    // Keep the fingerprint and payload in one atomic entry.
+    let write_cache = || -> std::io::Result<()> {
+        let wasm = std::fs::read(built)?;
+        let fingerprint = fnv1a64(FNV_OFFSET, &wasm).to_le_bytes();
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(&fingerprint)?;
+        file.write_all(&wasm)?;
+        drop(file);
+        std::fs::rename(&tmp, cache)
+    };
+    if write_cache().is_err() {
         let _ = std::fs::remove_file(&tmp);
         println!(
             "  warning: could not write wasm-opt cache {}",
@@ -555,6 +566,7 @@ fn store_opt_cache(cache: &Path, built: &Path, name: &str) {
         .map(|rd| {
             rd.flatten()
                 .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+                .filter(|e| e.path().extension().is_some_and(|ext| ext != "tmp"))
                 .filter_map(|e| {
                     let modified = e.metadata().ok()?.modified().ok()?;
                     Some((modified, e.path()))
@@ -566,6 +578,13 @@ fn store_opt_cache(cache: &Path, built: &Path, name: &str) {
     for (_, stale) in entries.into_iter().skip(4) {
         let _ = std::fs::remove_file(stale);
     }
+}
+
+/// Return the payload only when it matches the fingerprint written by the optimizer.
+fn cached_wasm(entry: &[u8]) -> Option<&[u8]> {
+    let (fingerprint, wasm) = entry.split_at_checked(size_of::<u64>())?;
+    (wasm.starts_with(WASM_HEADER) && fingerprint == fnv1a64(FNV_OFFSET, wasm).to_le_bytes())
+        .then_some(wasm)
 }
 
 /// Returns the outcome recorded in the build stamp: `"applied"` when
@@ -614,21 +633,21 @@ fn optimize(
         &input_hash,
     ]);
     let cache = opt_cache_path(crate_dir, name, &cache_key);
-    if std::fs::metadata(&cache)
-        .map(|m| m.len() > 0)
-        .unwrap_or(false)
-    {
-        std::fs::copy(&cache, path).map_err(|e| {
-            format!(
-                "could not restore optimized wasm from cache {}: {e}",
-                cache.display()
-            )
-        })?;
-        println!(
-            "  wasm-opt cache hit ({})",
-            cache.file_name().unwrap_or_default().to_string_lossy()
-        );
-        return Ok("applied");
+    if let Ok(entry) = std::fs::read(&cache) {
+        if let Some(wasm) = cached_wasm(&entry) {
+            std::fs::write(path, wasm).map_err(|e| {
+                format!(
+                    "could not restore optimized wasm from cache {}: {e}",
+                    cache.display()
+                )
+            })?;
+            println!(
+                "  wasm-opt cache hit ({})",
+                cache.file_name().unwrap_or_default().to_string_lossy()
+            );
+            return Ok("applied");
+        }
+        println!("  ignoring corrupt wasm-opt cache {}", cache.display());
     }
     let temporary = path.with_extension("wasm.opt");
     command.push(OPT_LEVEL.into());
@@ -996,7 +1015,9 @@ fn needs_build(root: &Path, profile: &str) -> bool {
         let Some(stamp) = read_stamp(&stamp_path(&crate_dir, name)) else {
             return true;
         };
-        if stamp_token(&stamp, "profile") != Some(profile) {
+        if stamp_token(&stamp, "profile") != Some(profile)
+            || stamp_token(&stamp, "cv").and_then(|v| v.parse().ok()) != Some(STAMP_VERSION)
+        {
             return true;
         }
         // Compression must match the wanted profile too: a release
@@ -1006,23 +1027,18 @@ fn needs_build(root: &Path, profile: &str) -> bool {
         // no-optimizer fallback is an explicit, printed degradation,
         // and requiring `applied` would rebuild on every launch on
         // machines without binaryen.
-        let want_compress = if profile == "release" {
-            "true"
-        } else {
-            "false"
-        };
+        let compress = profile == "release";
+        let want_compress = if compress { "true" } else { "false" };
         if stamp_token(&stamp, "compress") != Some(want_compress) {
             return true;
         }
-        if profile == "release" {
-            let out = if engine {
-                root.join("web/rust-engine")
-            } else {
-                root.join("web/gpu-engine")
-            };
-            if !outputs_ready(&out, name, true) {
-                return true;
-            }
+        let out = if engine {
+            root.join("web/rust-engine")
+        } else {
+            root.join("web/gpu-engine")
+        };
+        if !outputs_match_stamp(&stamp, &out, name, compress) {
+            return true;
         }
         let wasm = target_wasm(&crate_dir, profile, engine);
         let Ok(current) = hash_file(&wasm) else {
@@ -1302,6 +1318,18 @@ mod tests {
         assert_ne!(hash_key(&["ab", "c"]), hash_key(&["a", "bc"]));
         assert_ne!(hash_key(&["x"]), hash_key(&["x", "y"]));
         assert_eq!(hash_key(&["x", "y"]), hash_key(&["x", "y"]));
+    }
+
+    #[test]
+    fn cache_rejects_truncated_and_same_size_corrupt_payloads() {
+        let wasm = b"\0asm\x01\0\0\0\0\x01\0";
+        let mut entry = fnv1a64(FNV_OFFSET, wasm).to_le_bytes().to_vec();
+        entry.extend_from_slice(wasm);
+        assert_eq!(cached_wasm(&entry), Some(wasm.as_slice()));
+        assert_eq!(cached_wasm(&entry[..entry.len() - 1]), None);
+        *entry.last_mut().unwrap() ^= 1;
+        assert_eq!(cached_wasm(&entry), None);
+        assert_eq!(cached_wasm(wasm), None);
     }
 
     #[test]

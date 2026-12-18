@@ -138,8 +138,11 @@ incremental rebuilds on this machine). The build now has per-crate
 stamps (`target/xtask/<name>.stamp`: cargo-Wasm fingerprint, profile,
 settings, wasm-opt outcome, final bundle fingerprint), a
 content-addressed `wasm-opt` cache (`target/xtask-cache/`), concurrent
-engine/GPU builds, and concurrent gzip/brotli encoding. Measured
-2026-12-18, single runs, this machine (12 cores):
+engine/GPU builds, and concurrent gzip/brotli encoding. Each optimizer
+cache entry includes a fingerprint of its Wasm payload. A missing or
+invalid entry is regenerated. Normal startup verifies generated bundle
+files against their stamps before serving them. Historical measurements
+from 2026-12-18, single runs on a 12-core machine:
 
 | Build | Time |
 |---|---:|
