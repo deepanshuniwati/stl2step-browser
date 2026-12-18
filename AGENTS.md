@@ -103,6 +103,7 @@ Open it and try the sample block to confirm the UI, worker and download work.
 | Use a different loopback port | `-Port 9000` | `--port 9000` |
 | Force a rebuild | `-Rebuild` | `--rebuild` |
 | Serve existing bundles | `-NoSetup` | `--no-setup` |
+| Unoptimized local-iteration bundles (never deploy) | `-Fast` | `--fast` |
 
 The default port is 8765. Set a different port with an argument. No `.env`
 file is required. Press Ctrl+C to stop the server.
@@ -113,7 +114,7 @@ file is required. Press Ctrl+C to stop the server.
 npm ci                                                   # pinned tools (binaryen, Playwright)
 cargo fmt --manifest-path rust/mesh-mix-engine/Cargo.toml -- --check
 cargo test --release --manifest-path rust/mesh-mix-engine/Cargo.toml   # 101 tests
-cargo run --release --manifest-path rust/xtask/Cargo.toml -- build   # Wasm build; --lib only, release + wasm-opt
+cargo run --release --manifest-path rust/xtask/Cargo.toml -- build   # Wasm build; --lib only, release + wasm-opt -O2, parallel, skip-if-unchanged (stamps in target/xtask/)
 python web/tests/prepare_fixtures.py                   # tracked fixtures + generated dense meshes
 cargo run --release --manifest-path rust/mesh-mix-engine/Cargo.toml --bin serve  # http://127.0.0.1:8765/web/
 ```
@@ -167,8 +168,10 @@ Dependency audits: `npm audit --audit-level=high` and
   native research tools. Keep profiling instrumentation
   (`Instant`/`eprintln!`) in those native bins — library code compiled
   to Wasm has trapped before (`RuntimeError: unreachable`) from such
-  instrumentation. `--profile fast` builds are for local iteration only
-  and must never ship.
+  instrumentation. `--profile fast` builds (including launcher
+  `-Fast`/`--fast`) are for local iteration only and must never ship;
+  build stamps record the profile so a release launcher run rebuilds
+  instead of silently serving fast bundles.
 - **Ask first** about design/quality trade-offs, merging to `main`, or
   publishing a release. Never push empty commits. Commit subjects are
   imperative; bodies record the measured evidence for the change.

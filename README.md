@@ -10,7 +10,7 @@ Convert STL files to STEP for your CAD tools. Preview the mesh, check its size, 
 
 The Rust geometry engine compiles to WebAssembly and runs in a browser worker. Your STL stays on your device, and you can keep rotating the preview while the engine reconstructs CAD faces, checks the result against the input mesh, and reads the exported STEP back for verification.
 
-The measured current release build is **3.87 MB with gzip** (10,307,095 B raw / 3,872,048 B gzip, after Binaryen `-O3`) for the conversion engine and **97 KB with gzip** for the optional GPU preview module. The optional meshoptimizer reducer is now a pure-Rust port (`meshoptimizer-rs`) compiled into the engine and only runs when that opt-in is enabled; the tagged 1.3.2 build instead carried it as a separate lazy JS module (engine 10,179,049 B raw / 3,826,598 B gzip, plus 67,671 B raw / 19,873 B gzip when enabled). A smaller download uses less data and can get the engine ready sooner on a slow connection. This supersedes the 3.69 MB figure quoted for the pre-meshoptimizer 1.3 bundle (9,848,491 B raw / 3,698,047 B gzip).
+The measured current release build is **3.89 MB with gzip** (10,426,938 B raw / 3,889,057 B gzip, after Binaryen `-O2`) for the conversion engine and **98 KB with gzip** for the optional GPU preview module. The optional meshoptimizer reducer is now a pure-Rust port (`meshoptimizer-rs`) compiled into the engine and only runs when that opt-in is enabled; the tagged 1.3.2 build instead carried it as a separate lazy JS module (engine 10,179,049 B raw / 3,826,598 B gzip, plus 67,671 B raw / 19,873 B gzip when enabled). A smaller download uses less data and can get the engine ready sooner on a slow connection. This supersedes the 3.69 MB figure quoted for the pre-meshoptimizer 1.3 bundle (9,848,491 B raw / 3,698,047 B gzip).
 
 ## Latest build — 1.3.2 (2026-12-17), and how it has improved since 1.0
 
@@ -40,8 +40,8 @@ and the meshoptimizer path stays opt-in (`meshoptimizer: false` by
 default) with kernel fallback on any failed candidate. Engine transfer
 size from the 1.0-era build fell from 12,565,851 B raw to
 **10,179,049 B raw / 3,826,598 B gzip** in tagged 1.3.2; the current tree,
-with the reducer compiled in as pure Rust, is 10,307,095 B raw /
-3,872,048 B gzip and the lazy JS module is gone.
+with the reducer compiled in as pure Rust, is 10,426,938 B raw /
+3,889,057 B gzip and the lazy JS module is gone.
 
 > **Removed experiments:** the fidelity-BVH-reuse and hybrid
 > WebGPU-reducer branches were evaluated and not shipped (BVH reuse turned
@@ -96,7 +96,7 @@ Open **[http://127.0.0.1:8765/web/](http://127.0.0.1:8765/web/)** and try the sa
 
 - **Windows setup** uses winget to install missing Visual C++ Build Tools and Rustup. If PowerShell blocks the launcher, use the process-level command in the [Windows setup guide](AGENTS.md#host-requirements).
 - **Linux setup** supports Debian, Ubuntu and dnf-based distributions. The [host requirements](AGENTS.md#host-requirements) also cover manual setup.
-- The launchers build missing or stale WebAssembly bundles. Node.js 22+ with npm enables the pinned build optimizer and browser test tools. Configuration is via flags, including `-Port` on Windows and `--port` on Linux. See the [launcher options](AGENTS.md#start-the-app).
+- The launchers build missing or stale WebAssembly bundles. Node.js 22+ with npm enables the pinned build optimizer and browser test tools. Configuration is via flags, including `-Port` on Windows and `--port` on Linux, and `-Fast`/`--fast` for unoptimized local-iteration bundles that must never be deployed. See the [launcher options](AGENTS.md#start-the-app).
 - See the [build and test guide](web/README.md) for manual builds and browser acceptance tests. See [AGENTS.md](AGENTS.md) for architecture, contributor guidance, and the conversion lifecycle.
 
 </details>

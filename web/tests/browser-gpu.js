@@ -39,8 +39,8 @@ async (page) => {
   if (!/6,?304\.5/.test(bushingStats)) throw new Error(bushingStats);
   const partialWorkgroup = await page.evaluate(async () => {
     const url = "/web/gpu-engine/mesh_mix_gpu";
-    const {default: init, create_preview} = await import(`${url}.js?v=36`);
-    await init({module_or_path: new URL(`${url}_bg.wasm?v=36`, location.origin)});
+    const {default: init, create_preview} = await import(`${url}.js?v=37`);
+    await init({module_or_path: new URL(`${url}_bg.wasm?v=37`, location.origin)});
     const preview = await create_preview(document.createElement("canvas"));
     try {
       const bytes = new Uint8Array(84 + 65 * 50);

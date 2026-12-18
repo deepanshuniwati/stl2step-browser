@@ -4,6 +4,7 @@ param(
     [switch]$InstallPrerequisites,
     [switch]$NoSetup,
     [switch]$Rebuild,
+    [switch]$Fast,
     [ValidateRange(1,65535)]
     [int]$Port = 8765,
     [switch]$Help
@@ -12,6 +13,9 @@ $ErrorActionPreference = 'Stop'
 
 if ($InstallPrerequisites -and $NoSetup) {
     throw 'Use either -InstallPrerequisites or -NoSetup.'
+}
+if ($Fast -and $NoSetup) {
+    throw 'Use either -Fast or -NoSetup.'
 }
 
 function Refresh-Path {
@@ -31,9 +35,10 @@ function Install-Package($Package, [string[]]$Extra = @()) {
 
 if ($Help) {
     @'
-Run .\scripts\run-server.ps1 [-InstallPrerequisites] [-NoSetup | -Rebuild] [-Port 8765]
+Run .\scripts\run-server.ps1 [-InstallPrerequisites] [-NoSetup | -Rebuild] [-Fast] [-Port 8765]
 -InstallPrerequisites installs Visual C++ Build Tools and Rustup as needed.
 -NoSetup serves the existing Wasm bundles. -Rebuild forces a fresh build.
+-Fast builds unoptimized bundles for local iteration only; never deploy them.
 '@ | Write-Output
     exit 0
 }
@@ -60,11 +65,12 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     throw 'Cargo is required. Run with -InstallPrerequisites or install Rust through rustup and retry.'
 }
 $xtaskManifest = Join-Path $PSScriptRoot '..\rust\xtask\Cargo.toml'
-& cargo build --release --manifest-path $xtaskManifest
+& cargo build --release --manifest-path $xtaskManifest --target-dir (Join-Path $PSScriptRoot '..\rust\xtask\target')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $xtaskBin = Join-Path $PSScriptRoot '..\rust\xtask\target\release\xtask.exe'
 $launchArgs = @('--port', "$Port")
 if ($NoSetup) { $launchArgs += '--no-setup' }
 if ($Rebuild) { $launchArgs += '--rebuild' }
+if ($Fast) { $launchArgs += '--fast' }
 & $xtaskBin @launchArgs
 exit $LASTEXITCODE

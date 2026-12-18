@@ -2,13 +2,13 @@
 // construction and STEP I/O, including the optional in-engine dense
 // reducer (pure-Rust meshoptimizer); the worker only loads the engine.
 
-import init, {convert_with_meshoptimizer, convert_with_units, stl_dimensions} from "./rust-engine/mesh_mix_engine.js?v=51";
+import init, {convert_with_meshoptimizer, convert_with_units, stl_dimensions} from "./rust-engine/mesh_mix_engine.js?v=52";
 
 let ready;
 
 self.onmessage = async ({data}) => {
   try {
-    ready ??= init({module_or_path: new URL("./rust-engine/mesh_mix_engine_bg.wasm?v=51", import.meta.url)});
+    ready ??= init({module_or_path: new URL("./rust-engine/mesh_mix_engine_bg.wasm?v=52", import.meta.url)});
     const wasm = await ready;
     const bytes = new Uint8Array(data.bytes);
     if (data.inspect) {

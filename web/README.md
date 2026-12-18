@@ -18,8 +18,8 @@ Requirements:
 - the standard browser WebAssembly (`wasm32`) target;
 - `wasm-bindgen-cli` 0.2.130 (matching `rust/mesh-mix-engine/Cargo.lock`);
 - Node.js 22/npm for the pinned test tools and optional `wasm-opt`;
-- optional: `wasm-opt` from binaryen, which shrinks the release Wasm from
-  about 10.9 MB (names stripped) to about 9.83 MB.
+- optional: `wasm-opt` from binaryen (`-O2` in release builds), which
+  brings the release engine Wasm to 10,426,938 B.
 
 ```powershell
 cargo run --release --manifest-path rust/xtask/Cargo.toml -- setup
@@ -33,16 +33,23 @@ The build tooling is the Rust `xtask` crate (`rust/xtask/`); its
 `wasm32-unknown-unknown` target name.
 
 `xtask build` builds only the library for `wasm32`; the native
-`mm-convert`, `judge` and research bins are not compiled, which cuts an
-incremental Wasm build from about 110 s to about 14 s. The release output is
-post-processed with the pinned `wasm-opt -O3` from `node_modules` when
-binaryen is installed, otherwise the wasm-bindgen name section is stripped.
-A release build also writes `.wasm.gz` and `.wasm.br` copies for the local
-server (brotli quality 11; the engine `.br` is about 2.81 MB).
+`mm-convert`, `judge` and research bins are not compiled. The two crates
+build in parallel, and per-crate stamps under `target/xtask/` make a
+no-change rebuild skip bindgen/`wasm-opt`/compression entirely (measured
+0.4 s on 2026-12-18, single run); after outputs are deleted, a
+content-addressed `wasm-opt` cache under `target/xtask-cache/` avoids
+re-optimizing (measured ~17 s). The release output is post-processed with
+the pinned `wasm-opt -O2` from `node_modules` when binaryen is installed,
+otherwise the wasm-bindgen name section is stripped. A release build also
+writes `.wasm.gz` and `.wasm.br` copies for the local server (brotli
+quality 11; the engine `.br` is about 2.82 MB).
 
 `--profile fast` inherits the release profile with `opt-level = 2`, no LTO
 and 16 codegen units. It is for iteration only: it overwrites the Wasm with
-a larger, slower build, and does not run `wasm-opt`.
+a larger, slower build, and does not run `wasm-opt`. The launchers expose
+the same profile as `-Fast` (Windows) / `--fast` (Linux); the build stamp
+records the profile, so a later release launcher run rebuilds instead of
+silently serving fast bundles. Never deploy `--fast` bundles.
 
 When the opt-in meshoptimizer reducer is enabled and a closed dense
 single-shell mesh reaches the simplification stage after exact and planar
@@ -75,10 +82,11 @@ Linux prerequisites, a custom port, and serving existing bundles.
 Open <http://127.0.0.1:8765/web/>. No model data leaves the page: the server
 only serves application and Wasm files with GET requests. The Rust server
 bin (`rust/mesh-mix-engine/src/bin/serve.rs`, std-only) serves
-`mesh_mix_engine_bg.wasm.gz` with `Content-Encoding: gzip` when the browser
-accepts it and revalidates the Wasm on each load. A production static host
-should enable gzip or brotli for `.wasm`; the uncompressed file is about
-10.31 MB, the gzip copy about 3.87 MB.
+`mesh_mix_engine_bg.wasm.br` (or the `.gz` copy) with `Content-Encoding`
+when the browser accepts it, and revalidates the Wasm on each load. A
+production static host should enable gzip or brotli for `.wasm`; the
+uncompressed file is about 10.43 MB, the gzip copy about 3.89 MB, the
+brotli copy about 2.82 MB.
 
 Drop an STL on the upload area or open the file picker. The lightweight preview
 appears before conversion and works without WebGPU. Drag or use arrow keys to
@@ -182,19 +190,21 @@ run on `main` to redeploy).
 The current measurements are in
 [`PERF.md`](../rust/mesh-mix-engine/PERF.md):
 
-- engine Wasm **9.84 MB** raw / **3.70 MB gzip** (SIMD128); GPU preview **0.23 MB**;
-- incremental library build **14 s** (was 110 s with native bins);
-- fast-profile rebuild **4.9 s**;
+- engine Wasm **10.43 MB** raw / **3.89 MB gzip** (SIMD128); GPU preview **0.23 MB**;
+- no-change rebuild **0.4 s** (skip-if-unchanged stamps; cold full build
+  measured 341 s on 2026-12-18, single run; see `PERF.md`);
+- fast-profile cold build measured **145 s** (single run, same machine);
 - cam **4.9 s** native / **8.8 s** browser, 4 faces;
 - 1M dense block **0.94 s** native / **2.38 s** browser, 6 faces;
 - dense lumpy torus **48.02 → 38.06 s** in Chrome with the same faceted STEP;
 - wavy spline revolution **113.72 → 52.43 s** in Chrome, four CAD faces and **93 MiB** less Wasm memory;
 - historical fixed-count dense bracket `hop.stl` **48 s** native / **75 s** browser: 1.05M → 12k
   triangles, 11,689 faceted faces, judge pass, 20.9 MB STEP.
-- release engine **10,307,095 B raw / 3,872,048 B gzip** including the
-  in-engine pure-Rust meshoptimizer port (+45,450 B gzip vs the 1.3.2
+- release engine **10,426,938 B raw / 3,889,057 B gzip** including the
+  in-engine pure-Rust meshoptimizer port (+62,459 B gzip vs the 1.3.2
   JS-lazy build, whose lazy module was 67,671 B raw / 19,873 B gzip and is
-  now removed; opt-in unchanged, `meshoptimizer: true`).
+  now removed, for a net +42,586 B gzip when the reducer is enabled;
+  opt-in unchanged, `meshoptimizer: true`).
 - many-region screw (17,864 tris): native **292 s → 6.0 s**, browser
   timeout at 136 s → exported in 74 s as labelled facets (see `PERF.md`).
 

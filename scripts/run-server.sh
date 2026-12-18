@@ -5,25 +5,33 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 install=0
 no_setup=0
+fast=0
 help=0
 args=()
 for arg in "$@"; do
   case "$arg" in
     --install-prerequisites) install=1 ;;
     --no-setup) no_setup=1; args+=("$arg") ;;
+    --fast) fast=1; args+=("$arg") ;;
     --help|-h) help=1; args+=("$arg") ;;
     *) args+=("$arg") ;;
   esac
 done
 
 if (( help )); then
-  echo "Usage: ./scripts/run-server.sh [--install-prerequisites] [--no-setup | --rebuild] [--port N]"
+  echo "Usage: ./scripts/run-server.sh [--install-prerequisites] [--no-setup | --rebuild] [--fast] [--port N]"
   echo "--install-prerequisites installs a native compiler and Rustup as needed."
+  echo "--fast builds unoptimized bundles for local iteration only; never deploy them."
   exit 0
 fi
 
 if (( install && no_setup )); then
   echo "Use either --install-prerequisites or --no-setup." >&2
+  exit 2
+fi
+
+if (( fast && no_setup )); then
+  echo "Use either --fast or --no-setup." >&2
   exit 2
 fi
 
@@ -63,5 +71,5 @@ if ! command -v cargo >/dev/null; then
   echo "Cargo is required. Install Rust through rustup, or rerun with --install-prerequisites." >&2
   exit 1
 fi
-cargo build --release --manifest-path "$root/rust/xtask/Cargo.toml"
+cargo build --release --manifest-path "$root/rust/xtask/Cargo.toml" --target-dir "$root/rust/xtask/target"
 exec "$root/rust/xtask/target/release/xtask" "${args[@]}"

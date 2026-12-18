@@ -4,11 +4,19 @@
 //! and `scripts/start_server.py` with one native Rust binary:
 //!
 //! - `xtask` (no subcommand): build bundles if missing/stale, then serve
-//!   (the one-command launcher behaviour, `--port/--no-setup/--rebuild`).
+//!   (the one-command launcher behaviour,
+//!   `--port/--no-setup/--rebuild/--fast`).
 //! - `xtask build [--profile release|fast] [--no-opt] [--no-compress]`:
 //!   build the engine and GPU Wasm bundles into `web/`.
 //! - `xtask setup [--target-only]`: install the browser Wasm target and
 //!   the pinned wasm-bindgen CLI.
+//!
+//! Builds are incremental: per-crate stamps under `target/xtask/` record
+//! the cargo Wasm hash plus every setting that affects the outputs, so a
+//! rebuild with unchanged inputs skips bindgen/wasm-opt/compression
+//! entirely. Optimized Wasm is additionally cached content-addressed
+//! under `target/xtask-cache/`. The two crates build concurrently, and
+//! each crate's gzip/brotli sidecars encode in parallel.
 //!
 //! Every Wasm build is compiled with the fixed SIMD128 target feature,
 //! merged into any caller-provided RUSTFLAGS. The engine is built as a
@@ -25,6 +33,23 @@ const EXPECTED_BINDGEN: &str = "0.2.130";
 // enables bulk-memory/multivalue/etc. but not SIMD; ogeom's numeric kernels
 // autovectorize with it. Relaxed-SIMD is deliberately not enabled.
 const WASM_TARGET_FEATURES: &str = "+simd128";
+/// wasm-opt level for release bundles. `-O2` measured ~30% faster than
+/// `-O3` on the engine bundle for ~1% larger output; `-Oz` was both
+/// slower and barely smaller, `-O1` trades ~4% size for speed and is
+/// reserved for the never-ship `fast` profile's workflow (which skips
+/// wasm-opt entirely).
+const OPT_LEVEL: &str = "-O2";
+/// Compression levels for the precompressed sidecars, kept at the
+/// maximum-ratio settings deliberately. Measured on the engine
+/// bundle: brotli q11 costs ~15 s vs ~1 s for q7 but produces 14%
+/// smaller output on the encoding browsers actually download, and
+/// gzip 9 vs 6 differs by 0.1 s / 5 KB. With skip-if-unchanged
+/// stamps, compression now runs only when the Wasm actually changes
+/// (and gzip/brotli encode in parallel), so size wins over encode
+/// speed. Revisit only if compression becomes a measured bottleneck.
+const GZIP_LEVEL: u32 = 9;
+const BROTLI_QUALITY: u32 = 11;
+const BROTLI_LGWIN: u32 = 22;
 
 fn root() -> PathBuf {
     // Compile-time manifest dir is rust/xtask; the repo root is its parent.
@@ -176,6 +201,206 @@ fn cargo_env() -> Vec<(OsString, OsString)> {
 }
 
 // ---------------------------------------------------------------------------
+// fingerprints (build skip + wasm-opt cache)
+// ---------------------------------------------------------------------------
+
+/// FNV-1a 64-bit over `data`, continuing from `hash`. Local build-cache
+/// keys only — accidental-collision risk is negligible for this use and
+/// the file length is mixed into every key as well.
+fn fnv1a64(mut hash: u64, data: &[u8]) -> u64 {
+    for &byte in data {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// Hash a file's contents; returns `"<16 hex>:<len>"`.
+fn hash_file(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut file =
+        std::fs::File::open(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let mut hash = FNV_OFFSET;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hash = fnv1a64(hash, &buf[..n]);
+    }
+    let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    Ok(format!("{hash:016x}:{len}"))
+}
+
+/// Hash a sequence of key parts with unambiguous separators.
+fn hash_key(parts: &[&str]) -> String {
+    let mut hash = FNV_OFFSET;
+    for part in parts {
+        hash = fnv1a64(hash, part.as_bytes());
+        hash = fnv1a64(hash, &[0xff]);
+    }
+    format!("{hash:016x}")
+}
+
+fn stamp_path(crate_dir: &Path, name: &str) -> PathBuf {
+    crate_dir.join("target/xtask").join(format!("{name}.stamp"))
+}
+
+fn opt_cache_path(crate_dir: &Path, name: &str, key: &str) -> PathBuf {
+    crate_dir
+        .join("target/xtask-cache")
+        .join(format!("{name}-{key}.wasm"))
+}
+
+/// Manual stamp-format version. Bump whenever post-processing logic
+/// changes in a way the tokens below cannot express (e.g. the
+/// name-strip algorithm), so old stamps can never false-hit.
+const STAMP_VERSION: u32 = 2;
+
+/// Input-side stamp prefix: everything that determines the bundle
+/// outputs for a crate, plus the cargo Wasm fingerprint it was built
+/// from. The recorded wasm-opt outcome (`opt=...`) and final bundle
+/// fingerprint (`out=...`) are appended when the stamp is written.
+fn build_stamp(
+    profile: &str,
+    compress_wasm: bool,
+    bindgen_version: &str,
+    wasm_fingerprint: &str,
+) -> String {
+    // `wasm-bindgen --version` prints extra words; keep only the
+    // version-looking token so the stamp stays whitespace-tokenizable.
+    let bindgen = bindgen_version
+        .split_whitespace()
+        .find(|w| w.as_bytes().first().is_some_and(u8::is_ascii_digit))
+        .unwrap_or("unknown");
+    format!(
+        "v{STAMP_VERSION} cv={STAMP_VERSION} profile={profile} compress={compress_wasm} \
+         optlevel={OPT_LEVEL} gzlevel={GZIP_LEVEL} brlevel={BROTLI_QUALITY} lgwin={BROTLI_LGWIN} \
+         bindgen={bindgen} wasm={wasm_fingerprint}"
+    )
+}
+
+/// True when a stored stamp proves the current outputs are exactly
+/// what this build would produce: every input token matches, the
+/// wasm-opt outcome is the requested one (`applied`, never a silent
+/// strip-only fallback), and the bundle on disk still hashes to the
+/// recorded final fingerprint.
+fn stamp_matches(
+    stored: &str,
+    expected_pre: &str,
+    optimize_wasm: bool,
+    compress_wasm: bool,
+    out: &Path,
+    name: &str,
+) -> bool {
+    for key in [
+        "cv", "profile", "compress", "optlevel", "gzlevel", "brlevel", "lgwin", "bindgen", "wasm",
+    ] {
+        if stamp_token(stored, key) != stamp_token(expected_pre, key) {
+            return false;
+        }
+    }
+    let want_opt = if optimize_wasm { "applied" } else { "off" };
+    if stamp_token(stored, "opt") != Some(want_opt) {
+        return false;
+    }
+    // Verify every output artifact still hashes to what the stamp
+    // recorded, so a truncated/tampered sidecar or glue file can
+    // never be skipped over indefinitely.
+    let recorded = |token: &str, file: PathBuf| -> bool {
+        stamp_token(stored, token)
+            .map(|want| hash_file(&file).map(|h| h == want).unwrap_or(false))
+            .unwrap_or(false)
+    };
+    if !recorded("out", out.join(format!("{name}_bg.wasm"))) {
+        return false;
+    }
+    if !recorded("js", out.join(format!("{name}.js"))) {
+        return false;
+    }
+    if compress_wasm {
+        return recorded("gz", out.join(format!("{name}_bg.wasm.gz")))
+            && recorded("br", out.join(format!("{name}_bg.wasm.br")));
+    }
+    true
+}
+
+/// Refresh output mtimes after a verified skip, so a merely-touched
+/// source does not retrigger the launcher's mtime staleness check on
+/// every run. Best-effort.
+fn touch_outputs(out: &Path, name: &str) {
+    let now = std::time::SystemTime::now();
+    for file in [
+        format!("{name}.js"),
+        format!("{name}_bg.wasm"),
+        format!("{name}_bg.wasm.gz"),
+        format!("{name}_bg.wasm.br"),
+    ] {
+        if let Ok(f) = std::fs::File::options().write(true).open(out.join(file)) {
+            let _ = f.set_modified(now);
+        }
+    }
+}
+
+fn read_stamp(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+}
+
+/// Atomic stamp write (tmp + rename): an interrupted build must never
+/// leave a stamp that matches the next run.
+fn write_stamp(path: &Path, stamp: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("stamp.tmp");
+    std::fs::write(&tmp, format!("{stamp}\n"))
+        .map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+fn stamp_token<'a>(stamp: &'a str, key: &str) -> Option<&'a str> {
+    let prefix = format!("{key}=");
+    stamp
+        .split_whitespace()
+        .find_map(|tok| tok.strip_prefix(&prefix))
+}
+
+/// True when every output the current settings require is present.
+fn outputs_ready(out: &Path, name: &str, compress_wasm: bool) -> bool {
+    let non_empty = |p: PathBuf| std::fs::metadata(&p).map(|m| m.len() > 0).unwrap_or(false);
+    if !non_empty(out.join(format!("{name}.js"))) || !non_empty(out.join(format!("{name}_bg.wasm")))
+    {
+        return false;
+    }
+    if compress_wasm {
+        return non_empty(out.join(format!("{name}_bg.wasm.gz")))
+            && non_empty(out.join(format!("{name}_bg.wasm.br")));
+    }
+    true
+}
+
+fn require_non_empty(path: &Path) -> Result<(), String> {
+    let ok = std::fs::metadata(path)
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected build output is missing or empty: {}",
+            path.display()
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
 // setup
 // ---------------------------------------------------------------------------
 
@@ -256,12 +481,12 @@ fn read_leb(data: &[u8], mut pos: usize) -> Option<(usize, usize)> {
 }
 
 /// Remove the wasm `name` custom section without touching any code.
-fn strip_name_section(path: &Path) {
-    let Ok(data) = std::fs::read(path) else {
-        return;
-    };
+/// Malformed input is left untouched; I/O errors are propagated.
+fn strip_name_section(path: &Path) -> Result<(), String> {
+    let data =
+        std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
     if data.len() < 8 || &data[..4] != b"\0asm" {
-        return;
+        return Ok(());
     }
     let mut out = data[..8].to_vec();
     let mut pos = 8;
@@ -271,13 +496,13 @@ fn strip_name_section(path: &Path) {
         let section = data[pos];
         pos += 1;
         let Some((size, after)) = read_leb(&data, pos) else {
-            return;
+            return Ok(());
         };
         pos = after;
         let payload = pos;
         let end = payload + size;
         if end > data.len() {
-            return;
+            return Ok(());
         }
         let mut keep = true;
         if section == 0
@@ -294,22 +519,119 @@ fn strip_name_section(path: &Path) {
         pos = end;
     }
     if removed > 0 {
-        let _ = std::fs::write(path, out);
+        std::fs::write(path, out)
+            .map_err(|e| format!("could not write {}: {e}", path.display()))?;
         println!("  stripped {} bytes of wasm names", commas(removed as u64));
+    }
+    Ok(())
+}
+
+/// Store an optimized bundle in the content-addressed cache via
+/// tmp+rename (a truncated cache entry must never be copied into a
+/// bundle), then prune to the newest few entries per crate so the
+/// cache cannot grow without bound. Best-effort throughout: a cache
+/// failure must not fail the build.
+fn store_opt_cache(cache: &Path, built: &Path, name: &str) {
+    let Some(parent) = cache.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let tmp = parent.join(format!(
+        ".tmp-{}",
+        cache.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    if std::fs::copy(built, &tmp).is_err() || std::fs::rename(&tmp, cache).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        println!(
+            "  warning: could not write wasm-opt cache {}",
+            cache.display()
+        );
+        return;
+    }
+    let prefix = format!("{name}-");
+    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(parent)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+                .filter_map(|e| {
+                    let modified = e.metadata().ok()?.modified().ok()?;
+                    Some((modified, e.path()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, stale) in entries.into_iter().skip(4) {
+        let _ = std::fs::remove_file(stale);
     }
 }
 
-fn optimize(root: &Path, path: &Path, enabled: bool) -> Result<(), String> {
+/// Returns the outcome recorded in the build stamp: `"applied"` when
+/// wasm-opt (or the cache) produced the bundle, `"fallback"` for the
+/// explicit strip-only fallback, `"off"` when optimization was not
+/// requested. Keeping fallback distinct prevents a later run with a
+/// working wasm-opt from treating strip-only output as optimized.
+fn optimize(
+    root: &Path,
+    crate_dir: &Path,
+    name: &str,
+    path: &Path,
+    enabled: bool,
+) -> Result<&'static str, String> {
     if !enabled {
-        return Ok(());
+        return Ok("off");
     }
     let Some(mut command) = wasm_opt_command(root) else {
         println!("  wasm-opt not found; stripping names only");
-        strip_name_section(path);
-        return Ok(());
+        strip_name_section(path)?;
+        return Ok("fallback");
     };
+    // Content-addressed cache: identical bindgen output + identical
+    // wasm-opt binary/level reuses the previously optimized (and
+    // name-stripped) bundle instead of paying the opt pass again.
+    let mut identity = command
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Ok(meta) = std::fs::metadata(&command[0]) {
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        identity.push_str(&format!(" len={} mtime={mtime}", meta.len()));
+    }
+    let input_hash = hash_file(path)?;
+    let cache_key = hash_key(&[
+        &identity,
+        OPT_LEVEL,
+        "--enable-simd",
+        &STAMP_VERSION.to_string(),
+        &input_hash,
+    ]);
+    let cache = opt_cache_path(crate_dir, name, &cache_key);
+    if std::fs::metadata(&cache)
+        .map(|m| m.len() > 0)
+        .unwrap_or(false)
+    {
+        std::fs::copy(&cache, path).map_err(|e| {
+            format!(
+                "could not restore optimized wasm from cache {}: {e}",
+                cache.display()
+            )
+        })?;
+        println!(
+            "  wasm-opt cache hit ({})",
+            cache.file_name().unwrap_or_default().to_string_lossy()
+        );
+        return Ok("applied");
+    }
     let temporary = path.with_extension("wasm.opt");
-    command.push("-O3".into());
+    command.push(OPT_LEVEL.into());
     command.push("--enable-simd".into());
     command.push(path.as_os_str().to_os_string());
     command.push("-o".into());
@@ -317,60 +639,60 @@ fn optimize(root: &Path, path: &Path, enabled: bool) -> Result<(), String> {
     let mut cmd = Command::new(&command[0]);
     cmd.args(&command[1..]).current_dir(root);
     match run(&mut cmd) {
-        Ok(()) => std::fs::rename(&temporary, path).map_err(|e| {
-            format!(
-                "could not replace {} with optimized wasm: {e}",
-                path.display()
-            )
-        }),
+        Ok(()) => {
+            std::fs::rename(&temporary, path).map_err(|e| {
+                format!(
+                    "could not replace {} with optimized wasm: {e}",
+                    path.display()
+                )
+            })?;
+            strip_name_section(path)?;
+            store_opt_cache(&cache, path, name);
+            Ok("applied")
+        }
         Err(error) => {
-            // Fallback is explicit and printed, never silent.
+            // Fallback is explicit and printed, never silent. Fallback
+            // results are deliberately not cached.
             println!("  wasm-opt failed ({error}); stripping names only");
             let _ = std::fs::remove_file(&temporary);
-            strip_name_section(path);
-            Ok(())
+            strip_name_section(path)?;
+            Ok("fallback")
         }
     }
 }
 
-fn compress(path: &Path, enabled: bool) -> Result<(), String> {
-    let gz = path.with_extension("wasm.gz");
-    let br = path.with_extension("wasm.br");
-    if !enabled || !path.is_file() {
-        let _ = std::fs::remove_file(&gz);
-        let _ = std::fs::remove_file(&br);
-        return Ok(());
-    }
-    let data =
-        std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
-    // gzip level 9 with mtime 0, matching Python's gzip.compress(..., mtime=0).
+fn gzip_write(data: &[u8], gz: &Path) -> Result<(), String> {
+    // gzip at GZIP_LEVEL with mtime 0 (deterministic output).
     let mut encoder = flate2::GzBuilder::new()
         .mtime(0)
-        .write(Vec::new(), flate2::Compression::best());
+        .write(Vec::new(), flate2::Compression::new(GZIP_LEVEL));
     encoder
-        .write_all(&data)
+        .write_all(data)
         .map_err(|e| format!("gzip compression failed: {e}"))?;
     let finished = encoder
         .finish()
         .map_err(|e| format!("gzip compression failed: {e}"))?;
-    std::fs::write(&gz, &finished).map_err(|e| format!("could not write {}: {e}", gz.display()))?;
-    let size = std::fs::metadata(&gz).map(|m| m.len()).unwrap_or(0);
+    std::fs::write(gz, &finished).map_err(|e| format!("could not write {}: {e}", gz.display()))?;
+    let size = std::fs::metadata(gz).map(|m| m.len()).unwrap_or(0);
     println!(
         "  gzip {}: {} bytes",
         gz.file_name().unwrap_or_default().to_string_lossy(),
         commas(size)
     );
-    // brotli quality 11, matching Python's brotli.compress(data, quality=11).
-    let mut writer = brotli::CompressorWriter::new(Vec::new(), 4096, 11, 22);
+    Ok(())
+}
+
+fn brotli_write(data: &[u8], br: &Path) -> Result<(), String> {
+    let mut writer = brotli::CompressorWriter::new(Vec::new(), 4096, BROTLI_QUALITY, BROTLI_LGWIN);
     writer
-        .write_all(&data)
+        .write_all(data)
         .map_err(|e| format!("brotli compression failed: {e}"))?;
     let mut finished = writer.into_inner();
     finished
         .flush()
         .map_err(|e| format!("brotli compression failed: {e}"))?;
-    std::fs::write(&br, &finished).map_err(|e| format!("could not write {}: {e}", br.display()))?;
-    let size = std::fs::metadata(&br).map(|m| m.len()).unwrap_or(0);
+    std::fs::write(br, &finished).map_err(|e| format!("could not write {}: {e}", br.display()))?;
+    let size = std::fs::metadata(br).map(|m| m.len()).unwrap_or(0);
     println!(
         "  brotli {}: {} bytes",
         br.file_name().unwrap_or_default().to_string_lossy(),
@@ -379,6 +701,43 @@ fn compress(path: &Path, enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn compress(path: &Path, enabled: bool) -> Result<(), String> {
+    let gz = path.with_extension("wasm.gz");
+    let br = path.with_extension("wasm.br");
+    if !enabled {
+        let _ = std::fs::remove_file(&gz);
+        let _ = std::fs::remove_file(&br);
+        return Ok(());
+    }
+    if !path.is_file() {
+        return Err(format!("cannot compress missing wasm: {}", path.display()));
+    }
+    let data =
+        std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    // gzip and brotli are independent encodes of the same bytes; run
+    // them concurrently. Both are attempted even if one fails, and
+    // the first error (gzip preferred) is reported.
+    let (gz_result, br_result) = std::thread::scope(|scope| {
+        let gz_handle = scope.spawn(|| gzip_write(&data, &gz));
+        let br_result = brotli_write(&data, &br);
+        let gz_result = gz_handle
+            .join()
+            .unwrap_or_else(|_| Err("gzip compression thread panicked".to_string()));
+        (gz_result, br_result)
+    });
+    match (gz_result, br_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(e), _) | (_, Err(e)) => {
+            // Remove both sidecars so a stale `.br`/`.gz` from a
+            // previous bundle can never be served against new Wasm.
+            let _ = std::fs::remove_file(&gz);
+            let _ = std::fs::remove_file(&br);
+            Err(e)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_crate(
     root: &Path,
     crate_dir: &Path,
@@ -387,6 +746,7 @@ fn build_crate(
     profile: &str,
     optimize_wasm: bool,
     compress_wasm: bool,
+    bindgen_version: &str,
 ) -> Result<(), String> {
     let engine = crate_dir == engine_crate(root);
     let wasm = target_wasm(crate_dir, profile, engine);
@@ -402,8 +762,13 @@ fn build_crate(
         profile,
         "--target",
         WASM_TARGET,
-        "--manifest-path",
+        // Pin the target dir so CARGO_TARGET_DIR/build.target-dir in
+        // the environment cannot redirect artifacts away from the
+        // path target_wasm() (and the stamps/cache) assume.
+        "--target-dir",
     ])
+    .arg(crate_dir.join("target"))
+    .args(["--manifest-path"])
     .arg(crate_dir.join("Cargo.toml"))
     .current_dir(root)
     .envs(cargo_env());
@@ -416,6 +781,24 @@ fn build_crate(
             status.code().unwrap_or(1)
         ));
     }
+    // Skip-if-unchanged: cargo already decided whether recompilation
+    // was needed; if the resulting Wasm fingerprint and every setting
+    // match the stored stamp and the outputs are all present, the
+    // expensive bindgen/wasm-opt/compress steps would only reproduce
+    // byte-identical files.
+    let stamp_pre = build_stamp(profile, compress_wasm, bindgen_version, &hash_file(&wasm)?);
+    let stamp_file = stamp_path(crate_dir, name);
+    if outputs_ready(out, name, compress_wasm)
+        && read_stamp(&stamp_file)
+            .map(|stored| {
+                stamp_matches(&stored, &stamp_pre, optimize_wasm, compress_wasm, out, name)
+            })
+            .unwrap_or(false)
+    {
+        touch_outputs(out, name);
+        println!("{name}: unchanged, skipping bindgen/wasm-opt/compress");
+        return Ok(());
+    }
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     run(Command::new("wasm-bindgen")
         .args(["--target", "web", "--out-dir"])
@@ -424,8 +807,29 @@ fn build_crate(
         .arg(&wasm)
         .current_dir(root))?;
     let built = out.join(format!("{name}_bg.wasm"));
-    optimize(root, &built, optimize_wasm)?;
+    require_non_empty(&built)?;
+    let opt_outcome = optimize(root, crate_dir, name, &built, optimize_wasm)?;
+    require_non_empty(&built)?;
     compress(&built, compress_wasm)?;
+    if compress_wasm {
+        require_non_empty(&built.with_extension("wasm.gz"))?;
+        require_non_empty(&built.with_extension("wasm.br"))?;
+    }
+    // Stamp is written last, only after every step succeeded, and
+    // records the wasm-opt outcome plus every output fingerprint.
+    let mut stamp = format!(
+        "{stamp_pre} opt={opt_outcome} out={} js={}",
+        hash_file(&built)?,
+        hash_file(&out.join(format!("{name}.js")))?
+    );
+    if compress_wasm {
+        stamp.push_str(&format!(
+            " gz={} br={}",
+            hash_file(&built.with_extension("wasm.gz"))?,
+            hash_file(&built.with_extension("wasm.br"))?
+        ));
+    }
+    write_stamp(&stamp_file, &stamp)?;
     let size = std::fs::metadata(&built).map(|m| m.len()).unwrap_or(0);
     println!("Built {} ({} bytes).", built.display(), commas(size));
     Ok(())
@@ -456,24 +860,61 @@ fn build_bundles(
             version.trim()
         );
     }
-    build_crate(
-        root,
-        &engine_crate(root),
-        &root.join("web/rust-engine"),
-        "mesh_mix_engine",
-        profile,
-        optimize_wasm,
-        compress_wasm,
-    )?;
-    build_crate(
-        root,
-        &gpu_crate(root),
-        &root.join("web/gpu-engine"),
-        "mesh_mix_gpu",
-        profile,
-        optimize_wasm,
-        compress_wasm,
-    )
+    if profile == "fast" {
+        println!(
+            "warning: building with --profile fast (local iteration only; \
+             these bundles must never be deployed or released)"
+        );
+    }
+    // The two crates are independent (separate target dirs and output
+    // dirs), so build them concurrently. Both are attempted even if
+    // one fails; the engine's error is reported first.
+    let version = version.trim().to_string();
+    std::thread::scope(|scope| {
+        let engine_root = root.to_path_buf();
+        let engine_dir = engine_crate(root);
+        let engine_out = root.join("web/rust-engine");
+        let engine_version = version.clone();
+        let engine_handle = scope.spawn(move || {
+            build_crate(
+                &engine_root,
+                &engine_dir,
+                &engine_out,
+                "mesh_mix_engine",
+                profile,
+                optimize_wasm,
+                compress_wasm,
+                &engine_version,
+            )
+        });
+        let gpu_root = root.to_path_buf();
+        let gpu_dir = gpu_crate(root);
+        let gpu_out = root.join("web/gpu-engine");
+        let gpu_handle = scope.spawn(move || {
+            build_crate(
+                &gpu_root,
+                &gpu_dir,
+                &gpu_out,
+                "mesh_mix_gpu",
+                profile,
+                optimize_wasm,
+                compress_wasm,
+                &version,
+            )
+        });
+        let engine_result = engine_handle
+            .join()
+            .unwrap_or_else(|_| Err("engine build thread panicked".to_string()));
+        let gpu_result = gpu_handle
+            .join()
+            .unwrap_or_else(|_| Err("gpu build thread panicked".to_string()));
+        match (engine_result, gpu_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(e), Ok(())) => Err(e),
+            (Ok(()), Err(e)) => Err(e),
+            (Err(a), Err(b)) => Err(format!("{a}\n{b}")),
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -503,7 +944,13 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn needs_build(root: &Path) -> bool {
+/// Profile recorded in a crate's build stamp, if any.
+fn stamped_profile(crate_dir: &Path, name: &str) -> Option<String> {
+    let stamp = read_stamp(&stamp_path(crate_dir, name))?;
+    stamp_token(&stamp, "profile").map(str::to_string)
+}
+
+fn needs_build(root: &Path, profile: &str) -> bool {
     let bundles = bundle_paths(root);
     if !bundles
         .iter()
@@ -529,15 +976,66 @@ fn needs_build(root: &Path) -> bool {
         inputs.push(crate_dir.join("Cargo.lock"));
         collect_rs(&crate_dir.join("src"), &mut inputs);
     }
-    inputs.iter().any(|p| {
+    if inputs.iter().any(|p| {
         std::fs::metadata(p)
             .and_then(|m| m.modified())
             .map(|t| t > oldest)
             .unwrap_or(false)
-    })
+    }) {
+        return true;
+    }
+    // Stamp check: mtimes alone cannot tell a `fast` bundle from a
+    // `release` one (both are freshly written), so also require each
+    // crate's stamp to name the wanted profile and the current cargo
+    // Wasm fingerprint. A missing stamp (e.g. `target/` cleaned while
+    // bundles remained) rebuilds conservatively.
+    for (crate_dir, name, engine) in [
+        (engine_crate(root), "mesh_mix_engine", true),
+        (gpu_crate(root), "mesh_mix_gpu", false),
+    ] {
+        let Some(stamp) = read_stamp(&stamp_path(&crate_dir, name)) else {
+            return true;
+        };
+        if stamp_token(&stamp, "profile") != Some(profile) {
+            return true;
+        }
+        // Compression must match the wanted profile too: a release
+        // bundle built `--no-compress` (no sidecars) must not satisfy
+        // a release launcher run, and vice versa. The wasm-opt
+        // outcome is deliberately not required here: the launcher's
+        // no-optimizer fallback is an explicit, printed degradation,
+        // and requiring `applied` would rebuild on every launch on
+        // machines without binaryen.
+        let want_compress = if profile == "release" {
+            "true"
+        } else {
+            "false"
+        };
+        if stamp_token(&stamp, "compress") != Some(want_compress) {
+            return true;
+        }
+        if profile == "release" {
+            let out = if engine {
+                root.join("web/rust-engine")
+            } else {
+                root.join("web/gpu-engine")
+            };
+            if !outputs_ready(&out, name, true) {
+                return true;
+            }
+        }
+        let wasm = target_wasm(&crate_dir, profile, engine);
+        let Ok(current) = hash_file(&wasm) else {
+            return true;
+        };
+        if stamp_token(&stamp, "wasm") != Some(current.as_str()) {
+            return true;
+        }
+    }
+    false
 }
 
-fn launcher_build(root: &Path) -> Result<(), String> {
+fn launcher_build(root: &Path, fast: bool) -> Result<(), String> {
     let rust_ok = tool_version(root, "rustc").is_some_and(|v| v >= (1, 90, 0))
         && which("rustup").is_some()
         && which("cargo").is_some();
@@ -559,6 +1057,17 @@ fn launcher_build(root: &Path) -> Result<(), String> {
         setup(true)?;
     } else {
         setup(false)?;
+    }
+    if fast {
+        // Local-iteration build: existing `fast` cargo profile, no
+        // wasm-opt, no compression sidecars. The stamp records
+        // profile=fast, so a later release launcher run rebuilds
+        // instead of silently serving these bundles.
+        println!(
+            "warning: --fast builds unoptimized bundles for local iteration only; \
+             never deploy or release them"
+        );
+        return build_bundles(root, "fast", false, false);
     }
     let npm_name = if std::env::consts::OS == "windows" {
         "npm.cmd"
@@ -606,7 +1115,9 @@ fn run_server(root: &Path, port: u16) -> Result<(), String> {
         });
     if stale {
         run(Command::new("cargo")
-            .args(["build", "--release", "--bin", "serve", "--manifest-path"])
+            .args(["build", "--release", "--bin", "serve", "--target-dir"])
+            .arg(engine_crate(root).join("target"))
+            .args(["--manifest-path"])
             .arg(engine_crate(root).join("Cargo.toml"))
             .current_dir(root))?;
     }
@@ -619,7 +1130,7 @@ fn run_server(root: &Path, port: u16) -> Result<(), String> {
     std::process::exit(status.code().unwrap_or(1));
 }
 
-fn launcher(port: u16, no_setup: bool, rebuild: bool) -> Result<(), String> {
+fn launcher(port: u16, no_setup: bool, rebuild: bool, fast: bool) -> Result<(), String> {
     let root = root();
     if no_setup {
         if !bundle_paths(&root)
@@ -630,8 +1141,14 @@ fn launcher(port: u16, no_setup: bool, rebuild: bool) -> Result<(), String> {
                 "browser bundles are missing or empty. Run the launcher without --no-setup.".into(),
             );
         }
-    } else if rebuild || needs_build(&root) {
-        launcher_build(&root)?;
+        if stamped_profile(&engine_crate(&root), "mesh_mix_engine").as_deref() == Some("fast") {
+            eprintln!(
+                "warning: serving --fast bundles built for local iteration; \
+                 they are unoptimized and must not be deployed"
+            );
+        }
+    } else if rebuild || needs_build(&root, if fast { "fast" } else { "release" }) {
+        launcher_build(&root, fast)?;
     }
     run_server(&root, port)
 }
@@ -641,8 +1158,8 @@ fn launcher(port: u16, no_setup: bool, rebuild: bool) -> Result<(), String> {
 fn usage() {
     eprintln!(
         "Usage:\n  \
-         xtask [--port N] [--no-setup | --rebuild]   build if stale, then serve\n  \
-         xtask build [--profile release|fast] [--no-opt] [--no-compress]\n  \
+         xtask [--port N] [--no-setup | --rebuild] [--fast]   build if stale, then serve (--fast: unoptimized local-iteration bundles, never deploy)\n  \
+         xtask build [--profile release|fast] [--no-opt] [--no-compress]   (fast profile: local iteration only, never deploy)\n  \
          xtask setup [--target-only]"
     );
 }
@@ -715,6 +1232,7 @@ fn main() -> ExitCode {
             let mut port: u16 = 8765;
             let mut no_setup = false;
             let mut rebuild = false;
+            let mut fast = false;
             let mut i = 0;
             while i < args.len() {
                 match args[i].as_str() {
@@ -736,6 +1254,10 @@ fn main() -> ExitCode {
                         rebuild = true;
                         i += 1;
                     }
+                    "--fast" => {
+                        fast = true;
+                        i += 1;
+                    }
                     other => {
                         eprintln!("unknown argument: {other}");
                         usage();
@@ -747,7 +1269,11 @@ fn main() -> ExitCode {
                 eprintln!("Use either --no-setup or --rebuild.");
                 return ExitCode::from(2);
             }
-            launcher(port, no_setup, rebuild)
+            if no_setup && fast {
+                eprintln!("Use either --no-setup or --fast.");
+                return ExitCode::from(2);
+            }
+            launcher(port, no_setup, rebuild, fast)
         }
     };
     match result {
@@ -756,5 +1282,47 @@ fn main() -> ExitCode {
             eprintln!("{message}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fnv1a64_known_vectors() {
+        // Published FNV-1a 64-bit test vectors.
+        assert_eq!(fnv1a64(FNV_OFFSET, b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a64(FNV_OFFSET, b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv1a64(FNV_OFFSET, b"foobar"), 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn hash_key_separates_parts() {
+        assert_ne!(hash_key(&["ab", "c"]), hash_key(&["a", "bc"]));
+        assert_ne!(hash_key(&["x"]), hash_key(&["x", "y"]));
+        assert_eq!(hash_key(&["x", "y"]), hash_key(&["x", "y"]));
+    }
+
+    #[test]
+    fn stamp_round_trips_profile_and_wasm() {
+        let stamp = build_stamp("release", true, "0.2.130", "0123abcd:12345");
+        assert_eq!(stamp_token(&stamp, "profile"), Some("release"));
+        assert_eq!(stamp_token(&stamp, "wasm"), Some("0123abcd:12345"));
+        assert_eq!(stamp_token(&stamp, "bindgen"), Some("0.2.130"));
+        assert_eq!(stamp_token(&stamp, "missing"), None);
+        // Level tokens must not collide with the output-fingerprint
+        // tokens (`gz=`, `br=`) appended at stamp-write time:
+        // stamp_token returns the first match.
+        assert_eq!(stamp_token(&stamp, "gzlevel"), Some("9"));
+        assert_eq!(stamp_token(&stamp, "gz"), None);
+        assert_eq!(stamp_token(&stamp, "br"), None);
+        let fast = build_stamp("fast", false, "0.2.130", "0123abcd:12345");
+        assert_eq!(stamp_token(&fast, "profile"), Some("fast"));
+        assert_ne!(stamp, fast);
+        // Verbose `wasm-bindgen --version` output tokenizes to the
+        // version word only.
+        let verbose = build_stamp("release", true, "wasm-bindgen 0.2.130 (abc123)", "f:1");
+        assert_eq!(stamp_token(&verbose, "bindgen"), Some("0.2.130"));
     }
 }

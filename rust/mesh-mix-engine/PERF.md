@@ -85,11 +85,13 @@ Spot-checks (known answers from the JS runs above): `cargo test
 asserting budget/topology on a subdivided cube), and the `browser-dense`
 suite's meshoptimizer torus STEP is still exactly **33,694,378 B** —
 byte-identical output to the JS module's runs, as the port claims.
-Bundle: **10,307,095 B raw / 3,872,048 B gzip** (+128,046 B raw /
-+45,450 B gzip vs the JS-lazy engine), minus the removed lazy module
+Bundle: **10,426,938 B raw / 3,889,057 B gzip** (+247,889 B raw /
++62,459 B gzip vs the JS-lazy engine), minus the removed lazy module
 (67,671 B / 19,873 B gzip): when the reducer is enabled, net transfer is
-+25,577 B gzip; when it is not, everyone pays the +45,450 B gzip. The
-reducer stays opt-in.
++42,586 B gzip; when it is not, everyone pays the +62,459 B gzip. The
+reducer stays opt-in. (Supersedes the earlier `-O3` figures
+10,307,095 B / 3,872,048 B when `wasm-opt` moved to `-O2`; see the
+2026-12-18 build-time note below.)
 
 The local development server is likewise Rust now
 (`rust/mesh-mix-engine/src/bin/serve.rs`, std-only native bin): same
@@ -98,12 +100,11 @@ precompressed-Wasm negotiation as `serve.py`, verified side by side
 (statuses, headers, lengths, 304 handling) before the Python server was
 deleted. The build/launcher orchestration is Rust too now: the `xtask`
 crate (`rust/xtask/`) replaces `start_server.py`, `build_rust.py` and
-`setup_wasm.py`, and both launchers exec `cargo run ... xtask`. Its
-bundles match the Python build's raw Wasm sizes exactly (engine
-10,307,095 B, GPU 232,975 B); gzip differs by <0.03% (miniz_oxide vs
-zlib: engine 3,872,377 B, GPU 98,268 B) and `.wasm.br` sidecars are now
-always written (engine 2,812,747 B at brotli quality 11 — the local
-server prefers them, so browser transfer drops below the gzip figures).
+`setup_wasm.py`, and both launchers build and exec the `xtask` binary
+directly. Current release bundles (`wasm-opt -O2`): engine 10,426,938 B
+raw / 3,889,057 B gzip / 2,824,263 B brotli; GPU 234,641 B / 98,726 B /
+80,783 B. `.wasm.br` sidecars are always written — the local server
+prefers them, so browser transfer drops below the gzip figures.
 Python remains only for test tooling (fixture preparation, OCP
 validator).
 
@@ -126,6 +127,43 @@ compiled or linked for `wasm32`. The dependency build is the remaining floor;
 local iteration: an engine-only rebuild takes **4.9s** and produces a 15.1 MB
 Wasm, so it is not for shipping. Release keeps opt-level 3, thin LTO and one
 codegen unit.
+
+### 2026-12-18: incremental `xtask` builds (single-run measurements)
+
+`xtask build` previously reran bindgen, `wasm-opt` and compression on
+every invocation even when cargo reported everything fresh, so a no-op
+rebuild cost the same ~4 minutes as a real one (measured: Python
+`build_rust.py` 231.7 s and the pre-change `xtask` 249.1 s for
+incremental rebuilds on this machine). The build now has per-crate
+stamps (`target/xtask/<name>.stamp`: cargo-Wasm fingerprint, profile,
+settings, wasm-opt outcome, final bundle fingerprint), a
+content-addressed `wasm-opt` cache (`target/xtask-cache/`), concurrent
+engine/GPU builds, and concurrent gzip/brotli encoding. Measured
+2026-12-18, single runs, this machine (12 cores):
+
+| Build | Time |
+|---|---:|
+| Cold full build (fresh target dirs, `xtask` itself compiled, crates parallel) | **340.8s** |
+| No-change rebuild (stamp hit) | **0.4s** |
+| Outputs deleted, rebuild via `wasm-opt` cache | **16.6s** |
+| Compression levels changed, rebuild via `wasm-opt` cache | **18.7s** |
+| Cold `--profile fast` build | **144.7s** (15.5 MB engine Wasm) |
+
+`wasm-opt` dominates real changes. On the 13.5 MB pre-opt engine Wasm:
+`-O3` 207.8 s → 10,672,531 B; `-O2` 146.5 s (−29%) → 10,792,808 B
+(+1.1%); `-O1` 40.6 s → 11,084,445 B (+3.9%); `-Oz` 213.2 s → 10,565,335 B
+(slower and barely smaller). Release therefore uses `-O2`: shipped
+engine bundle 10,426,938 B raw (vs 10,307,095 B at `-O3`, +119,843 B),
+GPU 234,641 B (vs 232,975 B). Browser STEP output is unchanged:
+the dense-torus STEP remains byte-identical (SHA-256 verified against
+the `-O3`/JS-reducer runs).
+
+Compression stayed at maximum ratio on purpose. Measured on the engine
+bundle: brotli q7 0.8 s / 3,288,399 B, q9 1.4 s / 3,230,544 B, q10 9.5 s /
+2,928,288 B, q11 15.0 s / 2,824,263 B; gzip 6 vs 9 differs by 0.1 s and
+~5 KB. With stamps, compression runs only when the Wasm changes, so
+q11's ~14 s buys 464 KB (−14%) on the encoding browsers download.
+Lowering brotli quality would be a poor trade.
 
 ## Wasm size and transfer
 
@@ -160,9 +198,10 @@ comparison but not finished, because the expected gain is within run-to-run
 variance and it lengthens every CI build.
 
 The before file had 10.62 MB of code, 1.63 MB of function names and 0.30 MB
-of data. `wasm-opt -O3` removes the names and tightens the code; `-Oz` is
-only 0.09 MB smaller and was slower in the browser runs. The name-only strip
-fallback (no binaryen) leaves the engine at about 10.9 MB.
+of data. `wasm-opt` removes the names and tightens the code (release now
+uses `-O2`; see the 2026-12-18 note above — `-Oz` measured slower in both
+build and browser runs). The name-only strip fallback (no binaryen) leaves
+the unoptimized bindgen output.
 
 Gzip dominates the transfer result: stripping names saves a lot of raw bytes
 but compresses away to about 0.19 MB over the wire. If a host serves the Wasm
