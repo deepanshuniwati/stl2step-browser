@@ -3,7 +3,7 @@
   "private": true,
   "description": "STL2STEP Browser: browser-only STL-to-STEP converter (Rust/WebAssembly) — build tooling and browser acceptance tests.",
   "devDependencies": {
-    "@playwright/cli": "0.1.26",
+    "@playwright/cli": "0.1.27",
     "binaryen": "132.0.0",
     "playwright": "1.66.0"
   }
