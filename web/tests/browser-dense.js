@@ -53,9 +53,9 @@ async (page) => {
       const usedMeshoptimizer = report.meshoptimizer_status === "accepted";
       const error = usedMeshoptimizer ? report.meshoptimizer_estimated_error : report.decimation_error;
       const accepted = usedMeshoptimizer ? report.judge.fit_ok : report.decimation_target_met;
-      // The meshoptimizer path is calibrated at up to 1.5x the decimation
+      // The meshoptimizer path is calibrated at up to 1.25x the decimation
       // budget (see guarded_facets::ERROR_SCALES); the judge is its gate.
-      const errorLimit = report.decimation_budget * (usedMeshoptimizer ? 1.5 : 1);
+      const errorLimit = report.decimation_budget * (usedMeshoptimizer ? 1.25 : 1);
       if (accepted !== true || !Number.isFinite(error) || error > errorLimit) {
         throw new Error(savedAs + ": simplification exceeded its budget");
       }
@@ -99,14 +99,14 @@ async (page) => {
   }
 
   // Dense genus-1 mesh no exact detector matches (modulated tube radius):
-  // decimated faceted route, judged against the original mesh, instead of
-  // the expensive detectors and general recognition that do not finish.
-  await page.evaluate(() => { window.meshMixRustConfig.meshoptimizer = true; });
+  // the default guarded meshoptimizer route decimates to faceted faces and is
+  // judged against the original mesh, instead of the expensive detectors and
+  // general recognition that do not finish.
   const torus = await convertAndSave(
     null, "lumpy-torus.step", /faceted faces/, 300_000);
   const torusReport = await page.evaluate(() => window.meshMixLastResult.report);
   if (!torusReport.meshoptimizer_status || torusReport.meshoptimizer_status === "module_unavailable") {
-    throw new Error("The opt-in reducer was not served and exercised.");
+    throw new Error("The guarded reducer was not served and exercised.");
   }
   if (torusReport.meshoptimizer_status === "accepted" &&
       (!torusReport.judge.ok || torusReport.step_solids !== 1 || torusReport.decimation_error !== null ||

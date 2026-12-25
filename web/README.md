@@ -19,7 +19,7 @@ Requirements:
 - `wasm-bindgen-cli` 0.2.130 (matching `rust/mesh-mix-engine/Cargo.lock`);
 - Node.js 22/npm for the pinned test tools and optional `wasm-opt`;
 - optional: `wasm-opt` from binaryen (`-O2` in release builds), which
-  brings the release engine Wasm to 10,426,938 B.
+  brings the release engine Wasm to 10,426,214 B.
 
 ```powershell
 cargo run --release --manifest-path rust/xtask/Cargo.toml -- setup
@@ -54,18 +54,28 @@ the same profile as `-Fast` (Windows) / `--fast` (Linux); the build stamp
 records the profile, so a later release launcher run rebuilds instead of
 silently serving fast bundles. Never deploy `--fast` bundles.
 
-When the opt-in meshoptimizer reducer is enabled and a closed dense
-single-shell mesh reaches the simplification stage after exact and planar
-recognition, the Rust engine runs its in-engine pure-Rust meshoptimizer 1.3
-port (`meshoptimizer-rs`, scalar build; it replaced the lazy JS/Wasm module
-and produces byte-identical simplifications). The engine checks topology
-and intersections, then checks the written STEP against the original STL.
-A failed attempt retries with the kernel reducer. (Fidelity-BVH reuse is
-**not** on `main` — its experimental branch measured slower and was
-removed.) To test the
-opt-in reducer through the UI, set `window.meshMixRustConfig.meshoptimizer = true`
-before clicking Convert. For a worker-only benchmark, construct
-`new RustEngine({meshoptimizer: true})` and compare against the default worker.
+When a closed dense single-shell mesh reaches the simplification stage after
+exact and planar recognition, the Rust engine runs its in-engine pure-Rust
+meshoptimizer 1.3 port (`meshoptimizer-rs`, scalar build; it replaced the lazy
+JS/Wasm module and produces byte-identical simplifications on meshes without
+sharp creases) at error scales 1.25 then 1.0 of the decimation budget. Sharp
+creases (dihedral angle over 60 degrees) have their vertices locked so bores,
+ribs and feature lines survive reduction. The engine checks topology and
+intersections, then checks the written STEP against the original STL. A
+failed attempt retries with the kernel reducer; the reducer can be disabled
+with `meshoptimizer: false`.
+
+The engine patches `ogeom-mesh` 0.24.3 from the local crate in
+`rust/vendor/ogeom-mesh/` to seed curved-face triangulation grids from spline
+knot spans and midpoint normals (see its `STL2STEP-PATCH.md`). This removes
+the twelve refinement rounds the wavy wall used to spend on a two-interval
+initial grid. The fidelity judge builds its source-surface BVH and curvature
+measurements once and reuses them for the optional finer recheck.
+
+The reducer is on by default; set
+`window.meshMixRustConfig.meshoptimizer = false` before clicking Convert to use
+the kernel reducer instead. For a worker-only comparison, construct
+`new RustEngine({meshoptimizer: false})` against the default worker.
 
 The generated JS and Wasm go to `web/rust-engine/`. That folder is build
 output and is not committed.
@@ -193,27 +203,36 @@ run on `main` to redeploy).
 The current measurements are in
 [`PERF.md`](../rust/mesh-mix-engine/PERF.md):
 
-- engine Wasm **10.43 MB** raw / **3.89 MB gzip** (SIMD128); GPU preview **0.23 MB**;
+- engine Wasm **10.43 MB raw / 3.89 MB gzip / 2.83 MB brotli** (SIMD128);
+  GPU preview **0.23 MB**;
 - no-change rebuild **0.4 s** (skip-if-unchanged stamps; cold full build
   measured 341 s on 2026-12-18, single run; see `PERF.md`);
 - fast-profile cold build measured **145 s** (single run, same machine);
 - cam **4.9 s** native / **8.8 s** browser, 4 faces;
-- 1M dense block **0.94 s** native / **2.38 s** browser, 6 faces;
-- dense lumpy torus **48.02 → 38.06 s** in Chrome with the same faceted STEP;
-- wavy spline revolution **113.72 → 52.43 s** in Chrome, four CAD faces and **93 MiB** less Wasm memory;
-- historical fixed-count dense bracket `hop.stl` **48 s** native / **75 s** browser: 1.05M → 12k
-  triangles, 11,689 faceted faces, judge pass, 20.9 MB STEP.
-- release engine **10,426,938 B raw / 3,889,057 B gzip** including the
-  in-engine pure-Rust meshoptimizer port (+62,459 B gzip vs the 1.3.2
-  JS-lazy build, whose lazy module was 67,671 B raw / 19,873 B gzip and is
-  now removed, for a net +42,586 B gzip when the reducer is enabled;
-  opt-in unchanged, `meshoptimizer: true`).
+- 1M dense block **0.99 s** native (2026-12-25) / **2.38 s** browser, 6 faces;
+- dense lumpy torus kernel **23.02 s** native (2026-12-25), 17,309 faces,
+  p99 0.0281 mm; default meshoptimizer at 1.25× **7.42 s** native,
+  **11.62 s** wall in local Chrome, 25,592 faces, 45.1 MB STEP, p99
+  0.0286 mm, max 0.0538 mm, 621.3 MiB Wasm (recycled after); at 1.5×
+  **5.58 s** native, 18,403 faces, p99 0.0389 mm;
+- wavy spline revolution **24.80 → 1.57–1.64 s native** (median 1.61 s,
+  3 runs), **52.43 s historical Chrome → 4.85–5.04 s conversion / 4.93–5.46 s
+  wall** (2 local runs on 2026-12-25), **865.9 → 103.1 MiB** Wasm memory,
+  four CAD faces, judge certainty 1.0 without recheck, byte-identical STEP;
+- historical fixed-count dense bracket `hop.stl`: kernel **72.77 s** native;
+  default reducer at 1.25× with 60° feature locks **7.22 s** native, 6,144
+  faces, p99 0.0538 mm, max 0.1516 mm, 10.32 MB STEP.
+- release engine **10,426,214 B raw / 3,894,199 B gzip / 2,826,123 B brotli**
+  (was 10,426,938 / 3,889,057 / 2,824,263 in 1.4; GPU preview unchanged at
+  234,641 / 98,726 / 80,783 B).
 - many-region screw (17,864 tris): native **292 s → 6.0 s**, browser
   timeout at 136 s → exported in 74 s as labelled facets (see `PERF.md`).
 
 ## Project layout
 
 - `rust/mesh-mix-engine/` — the Rust/WASM engine, fast paths and judge.
+- `rust/vendor/ogeom-mesh/` — local patched `ogeom-mesh` 0.24.3 (spline-knot
+  grid seeding and midpoint normal checks; see `STL2STEP-PATCH.md`).
 - `rust/mesh-mix-gpu/` — the WebGPU preview and mesh preflight.
 - `web/` — browser UI, worker, GPU preview and acceptance tests.
 - `web/tests/fixtures/` — tracked browser test meshes.

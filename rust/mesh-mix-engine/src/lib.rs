@@ -380,6 +380,12 @@ pub fn convert_stl_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
     convert_stl_bytes_with_progress_hint(bytes, "", &mut |_| {})
 }
 
+/// Convert STL bytes with the in-engine dense mesh reducer enabled, for
+/// native benchmarks and tests of the opt-in browser path.
+pub fn convert_stl_bytes_with_meshoptimizer(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
+    convert_scaled_stl(bytes, "", 1.0, &mut |_| {}, None, true)
+}
+
 /// Convert STL bytes, reporting each long stage to the caller.
 pub fn convert_stl_bytes_with_progress(
     bytes: &[u8],
@@ -476,8 +482,8 @@ fn convert_scaled_stl(
         progress("checking shape hint");
         let stage = Instant::now();
         let pair = sphere_from_hint(&mesh, hint, tol);
+        timings.recognize_ms += elapsed_ms(stage);
         if pair.is_some() {
-            timings.recognize_ms = elapsed_ms(stage);
             fast_path = Some("sphere");
         }
         pair
@@ -493,8 +499,10 @@ fn convert_scaled_stl(
         } else {
             shapes::try_build(&mesh, tol)
         };
+        // Failed detectors are real recognition work; count them even when
+        // they fall through to planar merging or faceting.
+        timings.recognize_ms += elapsed_ms(stage);
         if let Some((kind, document, out)) = found {
-            timings.recognize_ms = elapsed_ms(stage);
             fast_path = Some(kind);
             hinted = Some((document, out));
         }
@@ -752,13 +760,13 @@ fn convert_scaled_stl(
             let faceted_stage = Instant::now();
             let pair = build_document(&mesh, &faceted, tol)?;
             timings.fallback_ms = elapsed_ms(faceted_stage);
-            timings.recognize_ms = elapsed_ms(stage);
+            timings.recognize_ms += elapsed_ms(stage);
             method = "faceted";
             fallback = Some("faceted");
             pair
         } else {
             let first = build_document(&mesh, &options, tol);
-            timings.recognize_ms = elapsed_ms(stage);
+            timings.recognize_ms += elapsed_ms(stage);
             match first {
                 Ok(pair) if pair.1.closed => pair,
                 first => {
@@ -1111,6 +1119,12 @@ impl Conversion {
     #[wasm_bindgen(getter)]
     pub fn step(&self) -> Vec<u8> {
         self.step.clone()
+    }
+
+    /// Move the STEP bytes out without cloning a potentially multi-megabyte
+    /// buffer; the worker uses this before freeing the conversion.
+    pub fn take_step(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.step)
     }
 
     #[wasm_bindgen(getter)]

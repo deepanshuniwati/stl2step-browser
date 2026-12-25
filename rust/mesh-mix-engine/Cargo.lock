@@ -458,8 +458,6 @@ dependencies = [
 [[package]]
 name = "ogeom-mesh"
 version = "0.24.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8ee4f2b63a4161128278cb1881ea6dbeca46fe7c0eade915a434bf2d114bee4"
 dependencies = [
  "ogeom-core",
  "ogeom-geom",

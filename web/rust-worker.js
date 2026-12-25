@@ -2,15 +2,18 @@
 // construction and STEP I/O, including the optional in-engine dense
 // reducer (pure-Rust meshoptimizer); the worker only loads the engine.
 
-import init, {convert_with_meshoptimizer, convert_with_units, stl_dimensions} from "./rust-engine/mesh_mix_engine.js?v=52";
+import init, {convert_with_meshoptimizer, convert_with_units, stl_dimensions} from "./rust-engine/mesh_mix_engine.js?v=54";
 
 let ready;
 
 self.onmessage = async ({data}) => {
   try {
-    ready ??= init({module_or_path: new URL("./rust-engine/mesh_mix_engine_bg.wasm?v=52", import.meta.url)});
+    ready ??= init({module_or_path: new URL("./rust-engine/mesh_mix_engine_bg.wasm?v=54", import.meta.url)});
     const wasm = await ready;
-    const bytes = new Uint8Array(data.bytes);
+    // The page transfers the ArrayBuffer, so this view already owns the
+    // bytes; wrapping a typed array in another Uint8Array would copy the
+    // whole file a second time.
+    const bytes = data.bytes instanceof Uint8Array ? data.bytes : new Uint8Array(data.bytes);
     if (data.inspect) {
       const spans = stl_dimensions(bytes);
       self.postMessage({type: "result", attemptId: data.attemptId, spans});
@@ -23,10 +26,10 @@ self.onmessage = async ({data}) => {
       self.postMessage({type: "progress", attemptId: data.attemptId, stage});
     };
     const scale = data.scale ?? 1;
-    const result = data.meshoptimizer
+    const result = data.meshoptimizer !== false
       ? convert_with_meshoptimizer(bytes, progress, hint, scale)
       : convert_with_units(bytes, progress, hint, scale);
-    const step = result.step;
+    const step = result.take_step();
     const report = result.report;
     const preview = result.take_preview();
     result.free();

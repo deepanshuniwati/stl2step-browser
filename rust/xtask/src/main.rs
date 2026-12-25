@@ -995,6 +995,12 @@ fn needs_build(root: &Path, profile: &str) -> bool {
         inputs.push(crate_dir.join("Cargo.lock"));
         collect_rs(&crate_dir.join("src"), &mut inputs);
     }
+    // The engine patches ogeom-mesh with a local crate; a change there must
+    // make the launcher rebuild even though cargo's own fingerprint lives
+    // outside the scanned crate sources.
+    let vendor = root.join("rust/vendor");
+    inputs.push(vendor.join("ogeom-mesh/Cargo.toml"));
+    collect_rs(&vendor, &mut inputs);
     if inputs.iter().any(|p| {
         std::fs::metadata(p)
             .and_then(|m| m.modified())

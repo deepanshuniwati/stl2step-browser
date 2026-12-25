@@ -22,6 +22,7 @@ in the app.
 | Path | Contents |
 |---|---|
 | `rust/mesh-mix-engine/` | Conversion engine: routing (`src/lib.rs`), fidelity judge (`src/fidelity.rs`), repair, exact fast paths (`src/shapes/`), native research bins (`src/bin/`) |
+| `rust/vendor/ogeom-mesh/` | Local patched `ogeom-mesh` 0.24.3 (spline-knot grid seeding in `src/triangulate/grid.rs`; see `STL2STEP-PATCH.md`) |
 | `rust/mesh-mix-gpu/` | WebGPU preview and mesh preflight (sphere hint) |
 | `web/` | Static UI (`index.html`, `app.js`, `style.css`), worker (`rust-engine.js`, `rust-worker.js`), Canvas/WebGPU previews, Rust server bin (`rust/mesh-mix-engine/src/bin/serve.rs`) |
 | `scripts/` | Windows and Linux launchers, browser build setup and local startup |

@@ -484,3 +484,105 @@ work budget otherwise; the sphere judge itself takes ~5 s including the
 The blend-first gate reduced bracket conversion from 55–59 s to 14–15 s
 with the same 44 faces and judge result. The gate still uses a triangle-count
 and fill proxy.
+
+## v1.5 optimization pass — 2026-12-25
+
+Release-profile measurements on Windows (Rust 1.100.1, ogeom 0.24.3 with the
+local `rust/vendor/ogeom-mesh` patch). Native figures are `mm-convert` engine
+times; browser figures are local Playwright Chrome runs against the release
+Wasm with the local server. Single runs unless a count is given; timings vary
+between runs and machines.
+
+### 1. Spline tessellation grid seeding (local `ogeom-mesh` patch)
+
+The 50,820-triangle wavy wall used to spend all twelve refinement rounds on
+the spline meridian because the initial three-point grid sampled only the
+flat-looking endpoints and midpoint. The patched `ogeom-mesh/src/triangulate/grid.rs`
+seeds each chart direction from spline knot spans and includes the midpoint
+normal in the turn error, leaving all existing refinement, constraints and
+verification unchanged.
+
+| Wavy wall | Before (2026-12-25 baseline) | After (3 native runs) |
+|---|---:|---:|
+| Native total | 24,804.9 ms | 1,571–1,636 ms (median 1,608 ms) |
+| Native judge | 24,481.7 ms | 1,228–1,270 ms |
+| Native faces / kind | 4, spline revolution | 4, spline revolution |
+| Judge certainty / recheck | 0.4 / yes | 1.0 / no |
+| Judge p99 / max | 0.006104 / 0.007181 mm | 0.005858 / 0.007179 mm |
+| STEP bytes | SHA-256 prefix `B16DF801B784…` | identical (`B16DF801B784…`) |
+| Local Chrome conversion | (1.4 historical wall 52.43 s, 865.9 MiB) | 4,853–5,039 ms conversion; 4,931–5,457 ms wall; **108,134,400 B (103.1 MiB) Wasm memory** |
+
+The browser verification run reports certainty 1.0, no recheck, the same
+four faces and a passing judge. Native `mm-convert` writes byte-identical
+STEP output.
+
+### 2. Dense-mesh paths
+
+- **Detector rejection gate.** The revolution detector now rejects a
+  candidate axis early unless face normals lie in its meridian plane
+  (`|n · (axis × radial)| ≤ 0.35`). Fast-profile per-detector timing on the
+  524,800-triangle torus put `revolution` at 1,981 ms of 2,863 ms total
+  detector time (cone 283 ms, extrusion 299 ms, cylinder gate 185 ms,
+  torus 61 ms, box 56 ms); after the gate the detector total fell to about
+  1.49 s in the same profile. In release, the full native torus kernel run
+  now measures `recognize_ms` 956 ms (previously failed detectors were hidden
+  in `recognize_ms = 0`) and 23,016 ms total (18,556 ms simplification,
+  2,048 ms judge, 1,512 ms read-back), 17,309 faces, p99 0.02813 mm,
+  max 0.05078 mm.
+- **Judged source reuse.** The fidelity judge builds the source mesh surface,
+  BVH, local curvature, deflection and noise once and reuses them for the
+  finer recheck pass; `compare` no longer rebuilds them. The browser judge
+  suites pass unchanged.
+- **Guarded reducer now default (1.25×), with 60° feature locks.** Vertices
+  on sharp creases are passed to `simplify_with_attributes` as
+  `VertexFlags::LOCK` (no attributes; skipped when more than half the mesh
+  would be pinned). The torus has no 60° creases and its output is
+  byte-identical to the unlocked reducer. `hop.stl` (1,046,556 triangles)
+  changes from 3,923 faces / 6.46 MB while accepting 0.2438 mm max to 5,169
+  faces / 8.65 MB and 0.1545 mm max (p99 0.0676 → 0.0636 mm) with a 1.5
+  error scale. The default is now error scale **1.25 then 1.0** before the
+  kernel fallback (user/product decision on 2026-12-25). On the torus, 1.25
+  gives **7,416 ms** release total (6,031 ms reduce/verify, 2,489 ms judge),
+  25,592 faces, 47,305,706 B STEP, p99 0.02855 mm and max 0.05380 mm,
+  matching the kernel's sampled accuracy (23,016 ms, 17,309 faces, 31.6 MB,
+  p99 0.02813 mm, max 0.05078 mm). On `hop.stl`, default 1.25 gives 6,144
+  faces, 10.32 MB STEP, p99 0.05377 mm and max 0.15164 mm.
+  In local Chrome the same default 1.25 torus run measured 11.62 s wall
+  (11.40 s conversion, 4.02 s judge, 0.60 s simplify), 25,592 faces, p99
+  0.02855 mm, max 0.05380 mm, 621.3 MiB Wasm capacity (651,493,376 B;
+  worker recycled after the job). The faster 1.5
+  scale (opt-in comparison) gives 18,403 faces, 18,618 triangles,
+  33,694,378 B STEP, p99 0.03892 mm, max 0.06475 mm, judge pass and
+  **5,581 ms** release total (4,257 ms reduce/verify, 2,157 ms judge). Set
+  `meshoptimizer: false` to use only the kernel reducer.
+- **Timing accounting.** Detector time is now included in `recognize_ms`
+  even when no fast path wins, so dense timings no longer report zero
+  recognition time for rejected detectors.
+
+### 3. Browser memory and transfer
+
+- `web/rust-worker.js` no longer wraps the transferred input in another
+  `Uint8Array`, removing a full-file copy in the worker.
+- `Conversion::take_step()` moves the STEP buffer out of Wasm instead of
+  cloning it through the `step` getter; the worker uses it before freeing.
+- Idle conversion workers whose Wasm memory grew past 256 MiB are discarded
+  (`rust-engine.js`). Measured in the local browser: a 1M-triangle dense
+  block reports 535,035,904 B (510.3 MiB) Wasm capacity; after recycling,
+  the next sample-block conversion uses a fresh worker reporting
+  1,572,864 B (1.5 MiB).
+
+### 4. Build outputs and acceptance
+
+| File | 1.4 | 1.5 | Change |
+|---|---:|---:|---:|
+| Engine Wasm | 10,426,938 B | 10,426,214 B | -724 B |
+| Engine gzip -9 | 3,889,057 B | 3,894,199 B | +5,142 B |
+| Engine brotli q11 | 2,824,263 B | 2,826,123 B | +1,860 B |
+| GPU Wasm / gzip / br | 234,641 / 98,726 / 80,783 B | unchanged | 0 |
+
+`cargo test --release` passes 101 unit tests plus the block integration test
+(on the final 1.25 default build). The 17 non-WebGPU browser suites pass
+locally (the two WebGPU-only suites time out waiting for an adapter on this
+headless machine; CI does not run them).
+The Open CASCADE validator passes all seven exports, including the wavy wall
+and bore at 0.0005 mm across 24 sections and the dense torus through-hole.
