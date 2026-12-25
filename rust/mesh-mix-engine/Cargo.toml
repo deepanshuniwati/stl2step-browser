@@ -28,3 +28,7 @@ opt-level = 2
 lto = false
 codegen-units = 16
 incremental = true
+
+[patch.crates-io]
+# Local tessellation-grid seeding fix; see rust/vendor/ogeom-mesh/STL2STEP-PATCH.md.
+ogeom-mesh = { path = "../vendor/ogeom-mesh" }

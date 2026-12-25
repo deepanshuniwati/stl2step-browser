@@ -328,30 +328,21 @@ pub fn judge(
     let points = options.points.unwrap_or_else(|| {
         (POINTS_PER_TRIANGLE * welded.triangles.len()).clamp(POINTS_MIN, POINTS_MAX)
     });
-    let first = match compare(
-        document,
-        shape,
-        &welded,
-        tolerance,
-        points,
-        false,
-        options.clean,
-    ) {
+    // The source mesh is the same on both passes; its normals, BVH, local
+    // curvature and noise measurements are built once and reused when the
+    // finer recheck runs.
+    let source = match Source::new(&welded, tolerance, options.clean) {
+        Ok(source) => source,
+        Err(_) => return Verdict::unknown(tolerance),
+    };
+    let first = match compare(document, shape, &source, tolerance, points, false) {
         Ok(result) => result,
         Err(_) => return Verdict::unknown(tolerance),
     };
     let mut verdict = Verdict::from_comparison(first, tolerance);
     if options.recheck && verdict.certainty < RECHECK_BELOW && !verdict.empty {
         let more = (points.saturating_mul(3)).min(RECHECK_POINTS_MAX);
-        if let Ok(second) = compare(
-            document,
-            shape,
-            &welded,
-            tolerance,
-            more,
-            true,
-            options.clean,
-        ) {
+        if let Ok(second) = compare(document, shape, &source, tolerance, more, true) {
             let mut second = Verdict::from_comparison(second, tolerance);
             second.rechecked = true;
             verdict = second;
@@ -437,19 +428,71 @@ struct Percentiles {
     p999: f64,
 }
 
+/// The source mesh side of a comparison, independent of the shape and of
+/// whether this is the first pass or the finer recheck.
+struct Source {
+    surface: Surface,
+    bvh: Bvh,
+    local_dev: Vec<f64>,
+    mesh_kind: &'static str,
+    allow: f64,
+}
+
+impl Source {
+    fn new(mesh: &Triangulation, tolerance: f64, clean: bool) -> Result<Self, String> {
+        let surface = Surface::new(mesh.positions.clone(), mesh.triangles.clone());
+        if surface.triangles.is_empty() {
+            return Err("the mesh has no triangles".into());
+        }
+        let bvh = Bvh::build(mesh).map_err(|error| error.to_string())?;
+        // The mesh's own coarseness where each triangle is: a true curved
+        // surface may stand off a big flat triangle by that triangle's sag.
+        let local_dev = if clean {
+            vec![0.0; surface.triangles.len()]
+        } else {
+            local_deflection(&surface)
+        };
+        let deflection = if clean {
+            0.0
+        } else {
+            mesh_deflection(&surface)
+        };
+        // A mesh with no measurable curvature has nothing for the quadric fit
+        // to find; skipping it keeps a dense box or plate cheap. A scan's
+        // triangles bend, so its deflection is above this gate.
+        let noise = if clean || deflection <= tolerance * 0.1 {
+            0.0
+        } else {
+            mesh_noise(&surface)
+        };
+        let thin = thin_share(&surface, noise);
+        let mesh_kind = if noise > 0.5 * tolerance || thin > WRONG_WAY_MAX {
+            "scan"
+        } else if deflection > tolerance {
+            "coarse"
+        } else {
+            "clean"
+        };
+        let allow = tolerance.max(deflection).max(noise);
+        Ok(Self {
+            surface,
+            bvh,
+            local_dev,
+            mesh_kind,
+            allow,
+        })
+    }
+}
+
 fn compare(
     document: &Document,
     shape: &Shape,
-    mesh: &Triangulation,
+    source: &Source,
     tolerance: f64,
     points: usize,
     fine: bool,
-    clean: bool,
 ) -> Result<Comparison, String> {
-    let mesh_surface = Surface::new(mesh.positions.clone(), mesh.triangles.clone());
-    if mesh_surface.triangles.is_empty() {
-        return Err("the mesh has no triangles".into());
-    }
+    let mesh_surface = &source.surface;
     let deflection = Deflection::with_chord(tolerance * if fine { 0.125 } else { 0.25 })
         .map_err(|error| error.to_string())?;
     let welded = triangulate_with_faces(
@@ -488,7 +531,7 @@ fn compare(
     let shape_surface = Surface::new(shape_mesh.positions, shape_mesh.triangles);
 
     let mut rng = Rng::new(0x5eed_1234_5678_9abc);
-    let (mesh_points, mesh_triangles) = sample(&mesh_surface, points, &mut rng);
+    let (mesh_points, mesh_triangles) = sample(mesh_surface, points, &mut rng);
     // Shape points are drawn in the faces' own (u, v), then evaluated on
     // the exact surface. A coarse chord triangle across a wavy profile can
     // stand far off the surface even though its corners are on it; sampling
@@ -503,7 +546,7 @@ fn compare(
     let shape_points: Vec<[f64; 3]> = shape_samples.iter().map(|sample| sample.point).collect();
     let shape_normals: Vec<[f64; 3]> = shape_samples.iter().map(|sample| sample.normal).collect();
 
-    let mesh_bvh = Bvh::build(mesh).map_err(|error| error.to_string())?;
+    let mesh_bvh = &source.bvh;
 
     let mesh_to_shape = shape_bvh.nearest_many(&as_points(&mesh_points), f64::INFINITY);
     let shape_to_mesh = mesh_bvh.nearest_many(&as_points(&shape_points), f64::INFINITY);
@@ -515,35 +558,9 @@ fn compare(
     let mut shape_mesh_tri = Vec::with_capacity(shape_points.len());
     let mut local = Vec::with_capacity(mesh_points.len() + shape_points.len());
 
-    // The mesh's own coarseness where each triangle is: a true curved
-    // surface may stand off a big flat triangle by that triangle's sag.
-    let local_dev = if clean {
-        vec![0.0; mesh_surface.triangles.len()]
-    } else {
-        local_deflection(&mesh_surface)
-    };
-    let deflection_value = if clean {
-        0.0
-    } else {
-        mesh_deflection(&mesh_surface)
-    };
-    // A mesh with no measurable curvature has nothing for the quadric fit
-    // to find; skipping it keeps a dense box or plate cheap. A scan's
-    // triangles bend, so its deflection is above this gate.
-    let noise = if clean || deflection_value <= tolerance * 0.1 {
-        0.0
-    } else {
-        mesh_noise(&mesh_surface)
-    };
-    let thin = thin_share(&mesh_surface, noise);
-    let mesh_kind = if noise > 0.5 * tolerance || thin > WRONG_WAY_MAX {
-        "scan"
-    } else if deflection_value > tolerance {
-        "coarse"
-    } else {
-        "clean"
-    };
-    let allow = tolerance.max(deflection_value).max(noise);
+    let local_dev = &source.local_dev;
+    let mesh_kind = source.mesh_kind;
+    let allow = source.allow;
 
     for (index, hit) in mesh_to_shape.iter().enumerate() {
         let distance = hit.map_or(f64::INFINITY, |hit| hit.distance);
@@ -615,7 +632,7 @@ fn compare(
         &shape_samples,
         &shape_to_mesh,
         &d_sm,
-        &mesh_surface,
+        mesh_surface,
     );
     let worst_ms = max_index(&d_ms);
     let worst_sm = max_index(&d_sm);
@@ -626,8 +643,8 @@ fn compare(
     };
 
     let wrong_way_points = mean_bool(&wrong_ms).max(mean_bool(&wrong_sm));
-    let wrong_way = coherent(&mesh_points, &wrong_ms, allow, &mesh_surface);
-    let wrong_way_shape = coherent(&shape_points, &wrong_sm, allow, &mesh_surface);
+    let wrong_way = coherent(&mesh_points, &wrong_ms, allow, mesh_surface);
+    let wrong_way_shape = coherent(&shape_points, &wrong_sm, allow, mesh_surface);
 
     let eq_ms: Vec<f64> = d_ms
         .iter()

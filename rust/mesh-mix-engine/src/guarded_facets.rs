@@ -6,7 +6,10 @@ use super::{
     faceted_options, write_checked_step,
 };
 use crate::fidelity::{JudgeOptions, Verdict, judge};
-use meshoptimizer_rs::{Positions, SimplifyOptions, SimplifySettings, Workspace, simplify};
+use meshoptimizer_rs::{
+    Attributes, Positions, SimplifyOptions, SimplifySettings, VertexFlags, Workspace, simplify,
+    simplify_with_attributes,
+};
 use ogeom::algo::{MeshSolid, MeshSolidOptions};
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
@@ -31,10 +34,11 @@ pub(super) struct GuardedFacets {
 /// many triangles as the kernel simplifier at the same budget on the
 /// lumpy-torus fixture (38,225 vs 17,309), because `RegularizeLight`
 /// refuses most collapses that would disturb triangle regularity. Scale
-/// 1.5 lands near the kernel's face count on that fixture; scale 1.0 is
-/// retried when the 1.5 candidate fails verification, before falling
+/// 1.25 matches the kernel's sampled accuracy on that fixture (p99 0.0286
+/// vs 0.0281 mm, max 0.0538 vs 0.0508 mm at 25,592 faces and a 45.1 MB
+/// STEP); scale 1.0 is retried when 1.25 fails verification, before falling
 /// back to the kernel reducer.
-pub(super) const ERROR_SCALES: [f64; 2] = [1.5, 1.0];
+pub(super) const ERROR_SCALES: [f64; 2] = [1.25, 1.0];
 
 pub(super) fn reduce(
     source: &Triangulation,
@@ -64,21 +68,39 @@ pub(super) fn reduce(
     }
     let indices: Vec<u32> = source.triangles.iter().flatten().copied().collect();
     // Pure-Rust meshoptimizer 1.3 (scalar build, no `simd` feature):
-    // byte-identical simplification to the former browser Wasm module,
-    // with the same absolute-error, light-regularization settings and a
-    // zero target index count (error-only reduction, as before).
+    // absolute-error, light-regularization settings and zero target index
+    // count (error-only reduction), plus locked feature creases below.
     let settings = SimplifySettings {
         target_index_count: 0,
         target_error: target_error as f32,
         options: SimplifyOptions::ERROR_ABSOLUTE | SimplifyOptions::REGULARIZE_LIGHT,
     };
+    let locked = sharp_vertex_flags(source);
     let mut workspace = Workspace::default();
-    let simplified = simplify(
-        &indices,
-        Positions::from_packed(&positions),
-        settings,
-        &mut workspace,
-    )
+    let simplified = match locked.as_deref() {
+        Some(flags) => {
+            // No attributes: the flags-only path keeps the existing
+            // position-only geometry metric while protecting feature
+            // vertices from removal.
+            let attributes = Attributes::from_interleaved(&[], positions.len(), 0, 0, 0)
+                .map_err(|_| "reducer_error")?;
+            simplify_with_attributes(
+                &indices,
+                Positions::from_packed(&positions),
+                attributes,
+                &[],
+                Some(flags),
+                settings,
+                &mut workspace,
+            )
+        }
+        None => simplify(
+            &indices,
+            Positions::from_packed(&positions),
+            settings,
+            &mut workspace,
+        ),
+    }
     .map_err(|_| "reducer_error")?;
     let error = f64::from(simplified.error);
     if !(0.0..=target_error).contains(&error) {
@@ -97,6 +119,81 @@ pub(super) fn reduce(
         return Err("degenerate_or_intersecting_faces");
     }
     Ok((mesh, error))
+}
+
+/// Lock the vertices of sharp creases (and edges with more or fewer than two
+/// owners, should a future caller pass a non-closed surface) so collapses do
+/// not round off bores, ribs or other feature lines. Returns `None` when no
+/// vertex needs locking or when locking would pin too much of the mesh to
+/// leave simplification a useful working set.
+fn sharp_vertex_flags(source: &Triangulation) -> Option<Vec<VertexFlags>> {
+    // 60 degrees keeps real bores, ribs and creases while ignoring the
+    // shallow dihedral angles of a finely tessellated curved surface.
+    const SHARP_COS: f64 = 0.5;
+    const MAX_LOCKED_SHARE: f64 = 0.5;
+    if source.triangles.is_empty() {
+        return None;
+    }
+    let mut normals = Vec::with_capacity(source.triangles.len());
+    for triangle in &source.triangles {
+        let [a, b, c] = triangle.map(|index| source.positions[index as usize]);
+        let u = [b.x - a.x, b.y - a.y, b.z - a.z];
+        let v = [c.x - a.x, c.y - a.y, c.z - a.z];
+        let cross = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let length = cross.iter().map(|value| value * value).sum::<f64>().sqrt();
+        normals.push(if length > 0.0 && length.is_finite() {
+            cross.map(|value| value / length)
+        } else {
+            [0.0; 3]
+        });
+    }
+    let mut edges: Vec<(u64, u32)> = Vec::with_capacity(source.triangles.len() * 3);
+    for (face, triangle) in source.triangles.iter().enumerate() {
+        for step in 0..3 {
+            let a = triangle[step];
+            let b = triangle[(step + 1) % 3];
+            let key = (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
+            edges.push((key, face as u32));
+        }
+    }
+    edges.sort_unstable();
+    let mut flags = vec![VertexFlags::EMPTY; source.positions.len()];
+    let mut locked = 0usize;
+    let mut index = 0usize;
+    while index < edges.len() {
+        let key = edges[index].0;
+        let start = index;
+        while index < edges.len() && edges[index].0 == key {
+            index += 1;
+        }
+        let owners = &edges[start..index];
+        let sharp = if owners.len() == 2 {
+            let first = normals[owners[0].1 as usize];
+            let second = normals[owners[1].1 as usize];
+            let dot = first[0] * second[0] + first[1] * second[1] + first[2] * second[2];
+            dot < SHARP_COS
+        } else {
+            true
+        };
+        if sharp {
+            let a = (key >> 32) as usize;
+            let b = (key & 0xffff_ffff) as usize;
+            for vertex in [a, b] {
+                if flags[vertex] == VertexFlags::EMPTY {
+                    flags[vertex] = VertexFlags::LOCK;
+                    locked += 1;
+                }
+            }
+        }
+    }
+    if locked == 0 || locked as f64 > flags.len() as f64 * MAX_LOCKED_SHARE {
+        return None;
+    }
+    Some(flags)
 }
 
 fn compact(source: &Triangulation, indices: &[u32]) -> Option<Triangulation> {

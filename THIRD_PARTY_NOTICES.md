@@ -9,6 +9,7 @@ software, each under its own license.
 | Software | Used for | License |
 |---|---|---|
 | [ogeom](https://github.com/gilbertorconde/ogeom-rs) 0.24.3 and its `ogeom-*` crates | Pure-Rust B-rep kernel, mesh-to-solid recognition, STEP/STL I/O | LGPL-2.1-only (a derivative work of Open CASCADE Technology) |
+| Local patched `ogeom-mesh` 0.24.3 (`rust/vendor/ogeom-mesh/`) | Tessellation grid seeding from spline knots and midpoint normals; see `STL2STEP-PATCH.md` | LGPL-2.1-only |
 | [meshoptimizer-rs](https://github.com/Tavrin/meshoptimizer-rs) 0.2.20 | Optional in-engine mesh simplification (pure-Rust port of meshoptimizer 1.3, scalar build) | MIT |
 | [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) 0.2.130 | Rust-to-Wasm JavaScript bindings | MIT OR Apache-2.0 |
 | [js-sys](https://github.com/rustwasm/wasm-bindgen/tree/main/crates/js-sys) 0.3 | Browser callbacks | MIT OR Apache-2.0 |

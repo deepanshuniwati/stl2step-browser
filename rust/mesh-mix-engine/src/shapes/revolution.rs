@@ -76,6 +76,37 @@ const MOST_CORNERS: usize = 2048;
 /// The mesh's profile points, after near-duplicates have been merged.
 const MOST_CLUSTERS: usize = 8192;
 
+/// A revolved surface's normal is perpendicular to the circle tangent at
+/// every point, so it lies in the meridian plane of the axis. The largest
+/// out-of-plane share allowed before a candidate axis is abandoned: a coarse
+/// faceted sphere's chords reach about 0.18, while a perturbed surface that
+/// is not a revolution is much larger. This is only a rejection gate; every
+/// surviving axis still goes through the full profile fit and verification.
+const MAX_MERIDIAN_TANGENT: f64 = 0.35;
+
+/// Whether every substantial face's normal lies near the meridian plane of
+/// `axis` through `reference`. Cheap enough to reject a non-revolution axis
+/// with one pass over the faces instead of the full profile fit.
+fn meridian_tangent_fits(faces: &[Face], axis: Vec3, reference: Vec3, linear: f64) -> bool {
+    let floor = linear * linear;
+    for face in faces {
+        if face.area <= floor {
+            continue;
+        }
+        let arm = sub(face.centroid, reference);
+        let radial = sub(arm, scale(axis, dot(arm, axis)));
+        let tangent = cross(axis, radial);
+        let length = norm(tangent);
+        if length <= linear * 1e-6 {
+            continue;
+        }
+        if dot(face.normal, tangent).abs() > MAX_MERIDIAN_TANGENT * length {
+            return false;
+        }
+    }
+    true
+}
+
 pub(crate) fn detect(
     mesh: &Triangulation,
     tol: Tolerances,
@@ -163,13 +194,34 @@ fn try_axis(
     mesh_volume: f64,
 ) -> Option<(ShapeKind, Document, MeshSolid)> {
     let candidate = unit(candidate)?;
+    if !meridian_tangent_fits(faces, candidate, reference, linear) {
+        return None;
+    }
     if let Some(refined) = refine_axis(faces, candidate, reference, linear)
         && dot(refined, candidate).abs() < 1.0 - 1e-9
-        && let Some(found) = try_direction(mesh, tol, faces, refined, linear, cluster, mesh_volume)
+        && let Some(found) = try_direction(
+            mesh,
+            tol,
+            faces,
+            refined,
+            linear,
+            cluster,
+            reference,
+            mesh_volume,
+        )
     {
         return Some(found);
     }
-    try_direction(mesh, tol, faces, candidate, linear, cluster, mesh_volume)
+    try_direction(
+        mesh,
+        tol,
+        faces,
+        candidate,
+        linear,
+        cluster,
+        reference,
+        mesh_volume,
+    )
 }
 
 fn try_direction(
@@ -179,8 +231,12 @@ fn try_direction(
     axis: Vec3,
     linear: f64,
     cluster: f64,
+    reference: Vec3,
     mesh_volume: f64,
 ) -> Option<(ShapeKind, Document, MeshSolid)> {
+    if !meridian_tangent_fits(faces, axis, reference, linear) {
+        return None;
+    }
     let profile = profile_about(mesh, faces, axis, linear, cluster, mesh_volume)?;
     build_and_verify(mesh, tol, faces, &profile, linear)
 }

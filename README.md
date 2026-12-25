@@ -10,16 +10,16 @@ Convert STL meshes to STEP solids in your browser. Preview the mesh, check its d
 
 The Rust geometry engine compiles to WebAssembly and runs in a browser worker. Your STL stays on your device, and you can keep rotating the preview while the engine reconstructs CAD faces, checks the result against the input mesh, and reads the exported STEP back for verification.
 
-The measured 1.4 build transfers **3.89 MB with gzip** for the conversion engine and **99 KB with gzip** for the optional GPU preview module. The dense-mesh reducer is compiled into the engine and runs when you enable it.
+The measured 1.5 build transfers **3.89 MB with gzip** for the conversion engine and **99 KB with gzip** for the optional GPU preview module. The guarded dense-mesh reducer is compiled into the engine and runs by default (disable it with `meshoptimizer: false`).
 
-## What’s new in 1.4
+## What’s new in 1.5
 
-- **Faster repeat builds.** In a local Windows comparison, an unchanged release build dropped from 4 min 13 s on 1.3.2 to 0.31–0.37 s on 1.4. The `-Fast` profile took 0.30–0.34 s on unchanged builds.
-- **Automatic bundle recovery.** A corrupt optimizer cache entry is regenerated, and the normal launcher checks generated JavaScript, Wasm, and compressed files before serving them.
-- **Rust local tooling.** The Windows and Linux launchers use Rust for the Wasm build and local server. Running the app locally no longer requires Python.
-- **In-engine dense reducer.** The opt-in meshoptimizer path runs inside the Rust/Wasm engine. The 524,800-triangle torus produced the same STEP geometry and fidelity result as 1.3.2 in local Chrome testing.
+- **Fast spline tessellation.** The local `ogeom-mesh` patch seeds curved-face grids from spline knot spans and midpoint normals instead of settling on two probes. The 50,820-triangle wavy wall fell from **24.80 s to 1.57–1.64 s native** and **52.43 s historical Chrome to 4.9–5.5 s** (two local runs), with Wasm memory down from **865.9 to 103.1 MiB**, the same four CAD faces, judge certainty 1.0 without a recheck, and byte-identical STEP output.
+- **Dense-mesh speed and memory.** A meridian-tangent gate cuts rejected revolution-detector work on dense curved meshes, failed detectors are now included in `recognize_ms`, the fidelity judge reuses source-surface BVH and curvature data for its recheck, and the worker copies neither the input file nor the STEP output twice. Large idle workers (>256 MiB) are recycled: after a 1M-triangle dense block, the next conversion starts in a fresh 1.5 MiB worker.
+- **Guarded reducer on by default, with feature locks.** Closed dense meshes now try the meshoptimizer reducer at a 1.25× error scale (then 1.0×, then the kernel reducer) before falling back, keeping the same topology, intersection, read-back and fidelity gates. Vertices on creases sharper than 60° are locked so bores and ribs survive. The 524,800-triangle lumpy torus converts in **7.42 s native** (kernel 23.02 s) at 25,592 faces / 45.1 MB, with p99 0.0286 vs 0.0281 mm and max 0.0538 vs 0.0508 mm (tolerance 0.0542 mm). The faster opt-in 1.5× scale reaches **5.58 s** at 18,403 faces / 33.7 MB and p99 0.0389 mm. On the 1M-triangle `hop.stl`, default 1.25× gives 6,144 faces, 10.32 MB, p99 0.0538 mm and max 0.1516 mm (the unlocked 1.5× baseline was p99 0.0676 / max 0.2438 mm; 1.5× with locks is 5,169 faces, p99 0.0636 / max 0.1545 mm, 8.65 MB). Opt out with `meshoptimizer: false`.
+- **Independent validation.** 101 Rust tests and the block integration test pass; the full non-WebGPU browser suite and the Open CASCADE STEP validator pass (wavy wall and bore within 0.0005 mm at 24 sections).
 
-[Release notes](https://github.com/deepanshuniwati/stl2step-browser/releases/tag/v1.4) · [Benchmarks and methodology](rust/mesh-mix-engine/PERF.md)
+[Release notes](https://github.com/deepanshuniwati/stl2step-browser/releases/tag/v1.5) · [Benchmarks and methodology](rust/mesh-mix-engine/PERF.md)
 
 <details>
 <summary>Selected benchmarks through 1.3.2</summary>
@@ -93,7 +93,7 @@ Open **[http://127.0.0.1:8765/web/](http://127.0.0.1:8765/web/)** and try the sa
 <summary>Conversion engine, limits, and verification</summary>
 
 - The app runs Rust compiled to WebAssembly in a browser worker. It uses the [ogeom B-rep kernel](https://github.com/gilbertorconde/ogeom-rs) to recover supported CAD surfaces, repair common mesh issues, check fidelity against the input, and read back each exported STEP.
-- The experimental in-engine pure-Rust meshoptimizer reducer (`meshoptimizer-rs`, a scalar port of meshoptimizer 1.3) can be enabled for dense curved conversion benchmarks. Since 1.3.1 it tries calibrated error scales 1.5 then 1.0 of the decimation budget; the engine checks topology, self-intersections, STEP read-back volume and the exported candidate against the original mesh, and retries with the kernel reducer if a candidate fails. It is opt-in (`meshoptimizer: false` by default) and its status, time and estimated error are reported.
+- The in-engine pure-Rust meshoptimizer reducer (`meshoptimizer-rs`, a scalar port of meshoptimizer 1.3) runs by default for closed dense single-shell meshes. It tries calibrated error scales 1.25 then 1.0 of the decimation budget; in 1.5 it locks vertices on creases sharper than 60° so bores, ribs and feature lines are preserved. The engine checks topology, self-intersections, STEP read-back volume and the exported candidate against the original mesh, and retries with the kernel reducer if a candidate fails. Set `meshoptimizer: false` to opt out; status, time and estimated error are reported.
 - The picker accepts ASCII and binary STL files up to 60 MB, or about 1.2 million binary triangles. The lightweight preview works without WebGPU. Shaded preview is available when WebGPU can render the mesh.
 - Dense planar parts can recover planar faces directly. Eligible meshes can also simplify into faceted solids within an error budget. On the documented 602,560-triangle plate, planar reconstruction kept 14 CAD faces and both 0.8 mm through-holes. [Benchmarks and methodology](rust/mesh-mix-engine/PERF.md)
 - For a full turn with planar ends, a cylindrical wall, and a smooth opposite wall, the engine can fit a spline meridian and export an editable surface of revolution. The fitted solid passes the same fidelity and STEP read-back checks.
@@ -133,6 +133,37 @@ Releases are numbered `MAJOR.MINOR` (current version in [`VERSION`](VERSION),
 published as GitHub releases). Minor increments mark significant improvements
 merged to `main`; major increments mark breaking changes. Patch increments
 mark focused fixes and calibrated refinements on a minor line.
+
+### 1.5 — 2026-12-25
+
+- **Spline tessellation grid seeding.** Patched `ogeom-mesh` 0.24.3
+  (`rust/vendor/ogeom-mesh`) to seed grid directions from spline knot spans
+  and include the midpoint normal in the turn test. Wavy wall: native
+  **24.80 → 1.57–1.64 s** (median 1.61 s, 3 runs), Chrome conversion
+  **4.85–5.04 s** in two local runs, Wasm memory **865.9 → 103.1 MiB**,
+  STEP bytes identical (`B16DF801B784…`), four faces, judge certainty 1.0
+  and no recheck. See [`PERF.md`](rust/mesh-mix-engine/PERF.md).
+- **Dense-mesh routing and memory.** Revolution detector pre-gate using the
+  meridian-plane normal condition; source-mesh surface/BVH/curvature reuse in
+  the judge; failed detectors counted in `recognize_ms`; **23.02 s** dense
+  lumpy-torus kernel run (17,309 faces). Fresh workers reclaim idle Wasm
+  memory above 256 MiB; the dense block leaves 510 MiB in a worker that is
+  recycled, and the next conversion uses 1.5 MiB.
+- **Guarded reducer enabled by default at 1.25x with feature locks.**
+  The reducer tries error scales 1.25 then 1.0 before the kernel reducer;
+  60° sharp-crease vertices are locked with `VertexFlags::LOCK`. On the
+  524,800-triangle torus, 1.25× gives **7.42 s native**, 25,592 faces,
+  45.1 MB STEP, p99 0.0286 mm and max 0.0538 mm (kernel 23.02 s, 17,309
+  faces, 31.6 MB, p99 0.0281 mm, max 0.0508 mm); the faster 1.5× option gives
+  5.58 s native / 18,403 faces / p99 0.0389 mm. On `hop.stl`, default 1.25×
+  gives 6,144 faces, 10.32 MB STEP, p99 0.0538 mm and max 0.1516 mm
+  (1.5× with locks: 5,169 faces, 8.65 MB, p99 0.0636 mm, max 0.1545 mm;
+  unlocked 1.5× baseline: max 0.2438 mm). Set
+  `window.meshMixRustConfig.meshoptimizer = false` (or
+  `new RustEngine({meshoptimizer: false})`) to opt out.
+- **Wasm bundle.** Engine 10,426,214 B raw / 3,894,199 B gzip / 2,826,123 B
+  brotli (GPU unchanged); JS cache tag `?v=54`. 101 Rust tests, the browser
+  acceptance suites (non-WebGPU) and the Open CASCADE validator pass.
 
 ### 1.4 — 2026-12-18
 

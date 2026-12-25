@@ -21,10 +21,16 @@ export class RustEngineCancelled extends Error {
 
 let idle = null;
 
+// Wasm linear memory never shrinks. After a large conversion the idle worker
+// would keep hundreds of megabytes reserved for the rest of the session, so
+// a worker that grew past this capacity is discarded and the next conversion
+// starts with a fresh instance (the module is already cached by the browser).
+const MAX_IDLE_WASM_BYTES = 256 * 1024 * 1024;
+
 export class RustEngine {
   constructor(options = {}) {
     this.timeoutMs = options.timeoutMs || 120_000;
-    this.meshoptimizer = options.meshoptimizer === true;
+    this.meshoptimizer = options.meshoptimizer !== false;
     this.worker = null;
     this.pending = null;
     this.attempt = 0;
@@ -34,7 +40,7 @@ export class RustEngine {
 
   ensure() {
     if (!this.worker) {
-      this.worker = new Worker(new URL("./rust-worker.js?v=52", import.meta.url), {type: "module"});
+      this.worker = new Worker(new URL("./rust-worker.js?v=54", import.meta.url), {type: "module"});
     }
     return this.worker;
   }
@@ -127,8 +133,12 @@ export function takeIdleEngine() {
   return engine && engine.worker ? engine : new RustEngine();
 }
 
-export function keepIdleEngine(engine) {
+export function keepIdleEngine(engine, wasmMemoryBytes = 0) {
   if (!engine || !engine.worker) return;
+  if (wasmMemoryBytes > MAX_IDLE_WASM_BYTES) {
+    engine.terminate();
+    return;
+  }
   if (idle) engine.terminate();
   else idle = engine;
 }
