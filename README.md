@@ -12,6 +12,12 @@ The Rust geometry engine compiles to WebAssembly and runs in a browser worker. Y
 
 The measured 1.5 build transfers **3.89 MB with gzip** for the conversion engine and **99 KB with gzip** for the optional GPU preview module. The guarded dense-mesh reducer is compiled into the engine and runs by default (disable it with `meshoptimizer: false`).
 
+## What’s new in 1.5.1
+
+The viewer adds camera presets, an edge toggle, touch controls and an expanded view. Conversion progress now follows the engine through reading, reconstruction and export checks.
+
+Dense meshes share edge data across checks. On two local Chrome runs per build, the torus and thin plate took about 30% less time, and the cylinder took 16.5% less. The block and flange were slightly slower. See the [timings and memory comparison](rust/mesh-mix-engine/PERF.md#edge-connectivity).
+
 ## What’s new in 1.5
 
 - **Fast spline tessellation.** The local `ogeom-mesh` patch seeds curved-face grids from spline knot spans and midpoint normals instead of settling on two probes. The 50,820-triangle wavy wall fell from **24.80 s to 1.57–1.64 s native** and **52.43 s historical Chrome to 4.9–5.5 s** (two local runs), with Wasm memory down from **865.9 to 103.1 MiB**, the same four CAD faces, judge certainty 1.0 without a recheck, and byte-identical STEP output.
@@ -41,12 +47,15 @@ These figures are historical single runs unless a paired control is stated.
 
 ## Convert a file
 
-1. **Choose an STL** or drop it into the workspace. Select **Try sample flange** or **Try sample block** to see the full workflow.
+1. **Choose an STL** or drop it into the workspace. Select **Flange** or **Block** under **Try a sample** to see the full workflow.
 2. **Check the units and dimensions.** Choose the units used when the STL was created. STEP files export in millimeters.
 3. **Convert and download.** Select **Convert to STEP**, review the result and any warnings, then select **Download STEP**.
 
-Drag the preview to rotate it. Scroll or use the on-screen zoom controls to zoom. **Reset view** restores the starting angle.
-Keep exploring the input mesh during conversion while the app shows the current stage and elapsed time. Select **Cancel** to stop. After conversion, use **Input** and **Result** to compare the mesh with the preview of the exported STEP.
+Drag to rotate, scroll to zoom, or use the zoom buttons. In the lightweight viewer, hold Shift while dragging to pan, or use two fingers to pan and pinch. Choose **Iso**, **Top**, **Front** or **Right** to inspect a feature. **Edges** toggles the triangle outlines. Expand the preview for a closer look and press Escape to return. **Reset view** restores the starting view.
+
+The progress display follows the engine through **Read**, **Rebuild** and **Check & export**. A candidate that fails verification can send the engine back to reconstruction. You can inspect the mesh during conversion and select **Cancel** to stop. After conversion, use **Input** and **Result** to compare the mesh and the re-imported STEP. The lightweight viewer samples large meshes, so small features may be missing from the preview.
+
+Dense conversions now group triangle edges by vertex and reuse the connectivity for winding and curvature checks. See [the measurements and verification procedure](rust/mesh-mix-engine/PERF.md#edge-connectivity) for the comparison with v1.5.
 
 ### Read the result
 
@@ -129,10 +138,16 @@ Copyright © 2026 Tuna-The-First and Duvdivan.
 
 ## Updates
 
-Releases are numbered `MAJOR.MINOR` (current version in [`VERSION`](VERSION),
+Releases are numbered `MAJOR.MINOR` or `MAJOR.MINOR.PATCH` (current version in [`VERSION`](VERSION),
 published as GitHub releases). Minor increments mark significant improvements
 merged to `main`; major increments mark breaking changes. Patch increments
 mark focused fixes and calibrated refinements on a minor line.
+
+### 1.5.1 — 2026-12-31
+
+- Reuse edge connectivity during winding, curvature and noise checks while preserving the existing fidelity thresholds and STEP verification.
+- Add a clearer dense preview, orthographic views, panning, pinch zoom and an expandable viewer.
+- Show the active conversion phase, elapsed time, cancellation controls and export size.
 
 ### 1.5 — 2026-12-25
 

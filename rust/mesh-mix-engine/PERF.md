@@ -586,3 +586,111 @@ locally (the two WebGPU-only suites time out waiting for an adapter on this
 headless machine; CI does not run them).
 The Open CASCADE validator passes all seven exports, including the wavy wall
 and bore at 0.0005 mm across 24 sections and the dense torus through-hole.
+
+## Edge connectivity
+
+Local release comparison on Windows, 2026-12-31, against `2b0c620`.
+Rust 1.100.1, Binaryen 132 at `-O2`, Chrome 159.0.8154.113.
+
+### Rationale and implementation
+
+A [November 2026 connectivity study](https://www.sciencedirect.com/science/article/pii/S0965997826002012)
+describes the locality benefits of compressed sparse rows for repeated reads
+of fixed topology. [Meshoptimizer's simplifier](https://github.com/zeux/meshoptimizer/blob/master/src/simplifier.cpp)
+also uses counts and offsets to construct adjacency. The browser engine
+has a different query to answer. It needs every triangle incident to each
+undirected edge, including the original direction of each use.
+
+`edge_rows.rs` counts uses by the lower vertex ID and places them in one
+contiguous buffer. Sorting each row by the other vertex and directed face
+ID preserves multiplicities, winding and deterministic adjacency order.
+High-valence lookups use binary search. On a 512 × 512 triangulated grid
+the isolated native prototype grouped 787,456 edges in 7.5 ms versus
+89.3 ms for a global tuple sort, with identical ordered records. This
+single microbenchmark excludes STEP construction and verification.
+
+Topology, sharp-region counting and crease locks now use this layout. The
+fidelity check builds rows after welding and reuses them for orientation,
+both curvature measures and, when required, scan noise. Winding changes
+preserve undirected face incidence. The original direction bits are used
+only before flipping faces. The judge takes ownership of the welded mesh,
+avoiding a second copy. Tolerances, sampling, reducer settings, topology
+and intersection checks, STEP re-import and the two-way verdict are unchanged.
+
+### Output verification
+
+Three paired native runs of each of the six benchmark cases produced
+identical STEP bytes and identical reports excluding timing fields.
+Comparing all 36 tracked fixtures once gave 33 byte matches. The three
+cone fixtures also varied between runs of the unmodified binary. Three
+additional exports per cone per build were re-imported with Open CASCADE
+7.9.3.1. All 18 were valid single solids with the same face counts per
+fixture, bounding coordinates agreeing within 4e-15 mm and volumes within
+7e-13 mm³. The rotated cone's sampled maximum varied between 0.01114 and
+0.01135 mm on the baseline. All repeat verdicts passed.
+
+The optimized engine is 10,427,871 bytes raw, 3,893,193 bytes gzip and
+2,826,724 bytes Brotli, compared with 10,426,214 / 3,894,199 / 2,826,123
+for the control. The GPU Wasm is unchanged. The 102 unit tests and block
+integration test passed. Open CASCADE validated seven browser downloads,
+including both small holes in the plate, the torus opening and the wavy
+surface and bore at 24 cross-sections.
+
+### Reproduction and native controls
+
+Run `python web/tests/prepare_fixtures.py` and build each revision with
+`cargo build --release --manifest-path rust/mesh-mix-engine/Cargo.toml --bin mm-convert`.
+Use `mm-convert --meshoptimizer input.stl output.step` on the fixtures in
+`output/playwright/`. Keep both executables, alternate candidate and control
+on the same file and compare the report, STEP file hash and stage times.
+
+Native medians in milliseconds over three runs per revision. Wasm
+optimization was still active during these controls, so the timings are
+sensitive to contention. Use the separate browser comparison below for the
+user-facing impact.
+
+| Fixture | Total before | Total after | Judge before | Judge after | STEP faces |
+|---|---:|---:|---:|---:|---:|
+| Lumpy torus | 9793 | 7633 | 3216 | 1263 | 25,592 |
+| Thin plate with holes | 8421 | 2373 | 5046 | 786 | 14 |
+| Dense cylinder | 5163 | 2485 | 2967 | 768 | 3 |
+| Dense block | 1558 | 1531 | 173 | 197 | 6 |
+| Wavy wall | 3013 | 2772 | 2385 | 2043 | 4 |
+| Flanged bushing | 89.7 | 82.1 | 56.2 | 51.6 | 6 |
+
+### Chrome comparison
+
+Build both versions with `rust/xtask` in release mode. Use the same UI
+and swap both `mesh_mix_engine.js` and `mesh_mix_engine_bg.wasm` together.
+Use a fresh page per conversion with WebGPU disabled to isolate the engine.
+For each fixture run the control then the candidate, and repeat with the
+order reversed. Read `window.meshMixLastResult.report.timings` and
+`window.meshMixLastResult.wasmMemoryBytes` after the download appears.
+Times below are means of two runs per version and exclude page load,
+worker startup and preview rendering. Capacity is Wasm linear memory at
+completion and excludes the JS heap. These are local observations on a
+shared machine. Small changes can be timing noise.
+
+| Fixture | Total ms before → after | Change | Judge ms before → after | Wasm MiB before → after |
+|---|---:|---:|---:|---:|
+| Lumpy torus | 23,845 → 16,832 | −29.4% | 9754 → 4184 | 621.3 → 585.2 |
+| Thin plate with holes | 8219 → 5765 | −29.9% | 4603 → 2202 | 351.6 → 360.8 |
+| Dense cylinder | 11,340 → 9466 | −16.5% | 5818 → 3764 | 300.1 → 337.6 |
+| Dense block | 3281 → 3377 | +2.9% | 239 → 284 | 510.2 → 510.2 |
+| Wavy wall | 8133 → 7831 | −3.7% | 6452 → 6116 | 103.1 → 101.9 |
+| Flanged bushing | 369 → 374 | +1.3% | 200 → 202 | 17.6 → 17.6 |
+
+The torus, plate and cylinder improved in both orders. The torus
+measurements varied considerably, from 31.49 to 20.69 s in the first
+pair and from 16.20 to 12.97 s in the second (control to candidate).
+The block took slightly longer both times. The wall and bushing changed
+direction between pairs. The cylinder and plate used 37.5 and 9.2 MiB
+more Wasm capacity respectively. The largest measured capacity across
+the six cases fell by about 36 MiB.
+
+Both orders preserved face count, volume, one STEP solid, judge acceptance,
+p99 and sampled maximum deviation for each fixture. The torus retained
+25,592 faces, p99 0.02855 mm and maximum 0.05380 mm. All 19 browser suites
+passed locally, including WebGPU preflight, the sphere hint and the
+Canvas-only fallback. The GPU tests open Renderer details to inspect the
+same statistics and the fallback tests dispose of their WebGPU overrides.

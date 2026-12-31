@@ -9,6 +9,7 @@ async (page) => {
     null,
     {timeout: 120_000},
   );
+  await page.getByText("Renderer details", {exact: true}).click();
   const stats = await page.locator("#gpu-stats").innerText();
   if (!/sphere hint/.test(stats)) throw new Error(stats);
   const report = await page.evaluate(() => window.meshMixLastResult?.report);

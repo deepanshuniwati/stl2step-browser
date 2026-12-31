@@ -19,7 +19,7 @@ Requirements:
 - `wasm-bindgen-cli` 0.2.130 (matching `rust/mesh-mix-engine/Cargo.lock`);
 - Node.js 22/npm for the pinned test tools and optional `wasm-opt`;
 - optional: `wasm-opt` from binaryen (`-O2` in release builds), which
-  brings the release engine Wasm to 10,426,214 B.
+  brought the v1.5 release engine Wasm to 10,426,214 B.
 
 ```powershell
 cargo run --release --manifest-path rust/xtask/Cargo.toml -- setup
@@ -103,15 +103,28 @@ brotli copy about 2.82 MB.
 
 Drop an STL on the upload area or open the file picker. The lightweight preview
 appears before conversion and works without WebGPU. Drag or use arrow keys to
-rotate. Scroll, use plus and minus on the keyboard, or tap the mobile zoom
-buttons. Reset view returns to the starting angle. After conversion, Shaded view is available when WebGPU
-can render the mesh. Try the included flange or block to see a complete export.
+rotate. Scroll, use plus and minus on the keyboard, or tap the zoom buttons.
+Shift + drag or Shift + arrow keys pan the lightweight view. Two fingers
+pan and pinch to zoom. Iso, Top, Front and Right select orthographic views,
+Edges toggles triangle outlines, and Home resets the camera. Expand the
+viewer for more space and press Escape to close it. After conversion,
+Shaded view switches to the separate WebGPU camera when available. Try
+the flange or block to see a complete export.
+
+The lightweight view draws up to 2,400 sampled triangles. For binary STLs
+with more than 24,000 faces it also plots 24,000 sampled triangle corners
+to keep fine meshes visible. This sampling affects only the preview.
 
 The input stays interactive during conversion. The workspace shows the active
-engine stage and elapsed time, and Cancel stops the worker. After a successful
+engine stage, current phase and elapsed time. The phase can repeat on retries.
+Cancel stops the worker, including in the expanded preview. After a successful
 export with a renderable solid, Input and Result switch between the STL and a
 sampled tessellation of the re-imported STEP while keeping the lightweight
-viewer’s camera angle and zoom.
+viewer’s camera angle, pan and zoom. Remove file clears the input and its
+download. Open **Renderer details** for GPU diagnostics and preflight statistics.
+
+The engine now groups edge uses in contiguous rows for topology, feature
+locks and fidelity checks. See [the release comparison](../rust/mesh-mix-engine/PERF.md#edge-connectivity).
 
 STL coordinates have no built-in unit. Choose millimeters, centimeters or inches
 and check the input dimensions before converting. STEP files and result

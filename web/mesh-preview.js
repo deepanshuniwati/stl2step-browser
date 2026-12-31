@@ -1,18 +1,35 @@
 // A bounded Canvas 2D view lets users inspect an STL before converting,
 // including in browsers without a WebGPU adapter.
 const MAX_TRIANGLES = 2400;
+const MAX_POINTS = 24000;
 const MAX_ASCII_PREVIEW_BYTES = 6 * 1024 * 1024;
 
 export function sampleTriangles(bytes) {
   const view = new DataView(bytes);
   const count = bytes.byteLength >= 84 ? view.getUint32(80, true) : 0;
   const vertices = [];
+  const points = [];
+  let sampled = false;
   if (count && 84 + count * 50 === bytes.byteLength) {
     const sampleCount = Math.min(count, MAX_TRIANGLES);
+    sampled = sampleCount < count;
     for (let index = 0; index < sampleCount; index += 1) {
       const start = 96 + 50 * Math.floor(index * count / sampleCount);
       for (let offset = 0; offset < 36; offset += 4) {
         vertices.push(view.getFloat32(start + offset, true));
+      }
+    }
+    // A sparse selection of subpixel triangles virtually disappears at
+    // desktop sizes. Supplement it with a bounded sample of actual corners.
+    // Vary the position within each interval to avoid bands on regular grids.
+    if (count > MAX_POINTS) {
+      for (let i = 0; i < MAX_POINTS; i++) {
+        const fraction = (i * .61803398875) % 1;
+        const face = Math.floor((i + fraction) * count / MAX_POINTS);
+        const start = 96 + 50 * face + 12 * (i % 3);
+        for (let offset = 0; offset < 12; offset += 4) {
+          points.push(view.getFloat32(start + offset, true));
+        }
       }
     }
   } else if (bytes.byteLength <= MAX_ASCII_PREVIEW_BYTES) {
@@ -20,39 +37,56 @@ export function sampleTriangles(bytes) {
     const stride = Math.max(1, Math.ceil(bytes.byteLength / 360_000));
     let index = 0;
     for (const [, x, y, z] of text.matchAll(/(?:^|\n)[ \t]*vertex[ \t]+(\S+)[ \t]+(\S+)[ \t]+(\S+)/g)) {
+      if (vertices.length === MAX_TRIANGLES * 9) {
+        sampled = true;
+        break;
+      }
       if (Math.floor(index / 3) % stride === 0) {
         vertices.push(Number(x), Number(y), Number(z));
+      } else {
+        sampled = true;
       }
       index += 1;
-      if (vertices.length === MAX_TRIANGLES * 9) break;
     }
   }
   vertices.length -= vertices.length % 9;
-  if (!vertices.length || !vertices.every(Number.isFinite)) return null;
+  if (!vertices.length || !vertices.every(Number.isFinite) || !points.every(Number.isFinite)) return null;
 
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
-  for (let index = 0; index < vertices.length; index += 1) {
-    const axis = index % 3;
-    min[axis] = Math.min(min[axis], vertices[index]);
-    max[axis] = Math.max(max[axis], vertices[index]);
+  for (const coords of [vertices, points]) {
+    for (let index = 0; index < coords.length; index += 1) {
+      const axis = index % 3;
+      min[axis] = Math.min(min[axis], coords[index]);
+      max[axis] = Math.max(max[axis], coords[index]);
+    }
   }
   const span = Math.max(...max.map((value, axis) => value - min[axis]));
   if (!(span > 0) || !Number.isFinite(span)) return null;
-  return Float32Array.from(vertices, (value, index) => {
+  const normalize = (value, index) => {
     const axis = index % 3;
     return (value - (min[axis] + max[axis]) / 2) / span;
-  });
+  };
+  return {mesh: Float32Array.from(vertices, normalize), points: Float32Array.from(points, normalize), sampled};
 }
 
-const initialView = {azimuth: -0.48, tilt: 0.84, zoom: 1};
+// Orthographic camera looking down from +Z at tilt 0 and along +Y at π/2.
+const angles = {
+  iso: [-Math.PI / 4, Math.acos(1 / Math.sqrt(3))],
+  top: [0, 0],
+  front: [0, Math.PI / 2],
+  right: [-Math.PI / 2, Math.PI / 2],
+};
 
-export function createMeshViewer(canvas) {
+export function createMeshViewer(canvas, onAngle = () => {}) {
   const ctx = canvas.getContext("2d");
-  if (!ctx) return {show: () => false, reset() {}, zoom() {}};
+  if (!ctx) return {show: () => false, reset() {}, zoom() {}, preset() {}, edges() {}};
   let vertices;
-  let view = {...initialView};
-  let drag;
+  let cloud;
+  let radius = .5;
+  const view = {azimuth: angles.iso[0], tilt: angles.iso[1], zoom: 1, x: 0, y: 0};
+  let showEdges = true;
+  const pointers = new Map();
   let frame = 0;
 
   function draw() {
@@ -74,7 +108,10 @@ export function createMeshViewer(canvas) {
     const sa = Math.sin(view.azimuth);
     const ct = Math.cos(view.tilt);
     const st = Math.sin(view.tilt);
-    const scale = Math.min(width, height) * .74 * view.zoom;
+    // Reserve the bottom strip for touch controls on small canvases.
+    const compact = width <= 480;
+    const usableHeight = compact ? Math.max(1, height - 110) : height * .86;
+    const scale = Math.min(width * .78, usableHeight) * view.zoom / (2 * radius);
     const project = (x, y, z) => {
       const u = ca * x - sa * y;
       const v = sa * x + ca * y;
@@ -91,25 +128,37 @@ export function createMeshViewer(canvas) {
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
       const length = Math.hypot(nx, ny, nz);
       if (length < 1e-12) continue;
-      const light = .25 + .75 * Math.abs((-.36 * nx + .42 * ny + .83 * nz) / length);
+      const facing = Math.abs(nz / length);
+      const diffuse = Math.max(0, Math.sign(nz) * (-.54 * nx + .65 * ny + .53 * nz) / length);
+      const light = .10 + .68 * diffuse + .17 * facing + .08 * diffuse ** 12;
       faces.push({a, b, c, light, depth: a[2] + b[2] + c[2]});
     }
     faces.sort((a, b) => a.depth - b.depth);
 
+    ctx.save();
+    ctx.translate(width * (.5 + view.x), height * (.5 + view.y) - (compact ? 6 : 0));
+    if (cloud?.length) {
+      ctx.fillStyle = "#a4f5cd80";
+      for (let i = 0; i < cloud.length; i += 3) {
+        const [x, y] = project(cloud[i], cloud[i + 1], cloud[i + 2]);
+        ctx.fillRect(x * scale - .7, -y * scale - .7, 1.4, 1.4);
+      }
+    }
     ctx.lineJoin = "round";
-    ctx.lineWidth = .62;
+    ctx.lineWidth = showEdges ? .65 : .9;
     for (const {a, b, c, light} of faces) {
       ctx.beginPath();
-      ctx.moveTo(width / 2 + a[0] * scale, height * .48 - a[1] * scale);
-      ctx.lineTo(width / 2 + b[0] * scale, height * .48 - b[1] * scale);
-      ctx.lineTo(width / 2 + c[0] * scale, height * .48 - c[1] * scale);
+      ctx.moveTo(a[0] * scale, -a[1] * scale);
+      ctx.lineTo(b[0] * scale, -b[1] * scale);
+      ctx.lineTo(c[0] * scale, -c[1] * scale);
       ctx.closePath();
-      ctx.fillStyle = "rgb(" + Math.round(29 + light * 57) + " " +
-        Math.round(48 + light * 81) + " " + Math.round(34 + light * 44) + ")";
+      ctx.fillStyle = "rgb(" + Math.round(14 + light * 127) + " " +
+        Math.round(40 + light * 179) + " " + Math.round(38 + light * 149) + ")";
       ctx.fill();
-      ctx.strokeStyle = "#d2ff9c5c";
+      ctx.strokeStyle = showEdges ? "#c6ffe64f" : ctx.fillStyle;
       ctx.stroke();
     }
+    ctx.restore();
 
     const axes = [
       [[1, 0, 0], "X", "#f5a993"],
@@ -139,33 +188,57 @@ export function createMeshViewer(canvas) {
   }
 
   function orbit(dx, dy) {
+    onAngle(null);
     view.azimuth += dx * .009;
-    view.tilt = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, view.tilt - dy * .009));
+    view.tilt -= dy * .009;
     schedule();
   }
 
   function zoom(factor) {
-    view.zoom = Math.min(3.2, Math.max(.45, view.zoom * factor));
+    view.zoom = Math.min(8, Math.max(.25, view.zoom * factor));
+    schedule();
+  }
+
+  function preset(name) {
+    [view.azimuth, view.tilt] = angles[name];
+    view.x = view.y = 0;
+    onAngle(name);
     schedule();
   }
 
   function reset() {
-    view = {...initialView};
+    pointers.clear();
+    view.zoom = 1;
+    preset("iso");
+  }
+
+  function pan(dx, dy) {
+    view.x += dx / Math.max(1, canvas.clientWidth);
+    view.y += dy / Math.max(1, canvas.clientHeight);
     schedule();
   }
 
   canvas.addEventListener("pointerdown", (event) => {
-    if (!vertices || event.button !== 0) return;
-    drag = {id: event.pointerId, x: event.clientX, y: event.clientY};
-    canvas.setPointerCapture(drag.id);
+    if (!vertices || event.button !== 0 || pointers.size >= 2) return;
+    pointers.set(event.pointerId, event);
+    canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", (event) => {
-    if (drag?.id !== event.pointerId) return;
-    orbit(event.clientX - drag.x, event.clientY - drag.y);
-    drag.x = event.clientX;
-    drag.y = event.clientY;
+    const previous = pointers.get(event.pointerId);
+    if (!previous) return;
+    const dx = event.clientX - previous.clientX;
+    const dy = event.clientY - previous.clientY;
+    pointers.set(event.pointerId, event);
+    if (pointers.size === 2) {
+      const [a, b] = pointers.values();
+      const other = a === event ? b : a;
+      const distance = p => Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY);
+      if (distance(previous) > 1) zoom(distance(event) / distance(previous));
+      pan(dx / 2, dy / 2);
+    } else if (event.shiftKey) pan(dx, dy);
+    else if (dx || dy) orbit(dx, dy);
   });
-  canvas.addEventListener("lostpointercapture", () => { drag = undefined; });
+  canvas.addEventListener("lostpointercapture", event => pointers.delete(event.pointerId));
   canvas.addEventListener("wheel", (event) => {
     if (!vertices) return;
     event.preventDefault();
@@ -174,7 +247,10 @@ export function createMeshViewer(canvas) {
   canvas.addEventListener("keydown", (event) => {
     const movement = {ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12]};
     if (!vertices) return;
-    if (Object.hasOwn(movement, event.key)) orbit(...movement[event.key]);
+    if (Object.hasOwn(movement, event.key)) {
+      const move = event.shiftKey ? pan : orbit;
+      move(...movement[event.key]);
+    }
     else if (event.key === "+" || event.key === "=") zoom(1.15);
     else if (event.key === "-") zoom(1 / 1.15);
     else if (event.key === "Home") reset();
@@ -184,13 +260,28 @@ export function createMeshViewer(canvas) {
   new ResizeObserver(schedule).observe(canvas);
 
   return {
-    show(mesh, resetView = false) {
+    show(mesh, resetView = false, points) {
       vertices = mesh;
-      if (resetView) reset();
-      else schedule();
+      cloud = points;
+      if (resetView) {
+        // A sphere fits every orbit. Keep its scale when comparing the STEP.
+        radius = .5;
+        for (const coords of [mesh, cloud]) {
+          if (!coords) continue;
+          for (let i = 0; i < coords.length; i += 3) {
+            radius = Math.max(radius, Math.hypot(coords[i], coords[i + 1], coords[i + 2]));
+          }
+        }
+        reset();
+      } else schedule();
       return Boolean(vertices?.length);
     },
     reset,
     zoom,
+    preset,
+    edges(visible) {
+      showEdges = visible;
+      schedule();
+    },
   };
 }

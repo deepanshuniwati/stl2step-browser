@@ -1,6 +1,6 @@
 async (page) => {
   const origin = new URL(page.url()).origin;
-  await page.addInitScript(() => {
+  const canvasOnly = await page.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, "gpu", {configurable: true, get: () => undefined});
     const fillText = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...rest) {
@@ -47,6 +47,29 @@ async (page) => {
     await page.getByRole("button", {name: "Zoom in"}).click();
     await page.waitForFunction((source) => document.querySelector("#mesh-preview").toDataURL() !== source, rotated);
 
+    const picture = () => canvas.evaluate(async (element) => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return element.toDataURL();
+    });
+    await page.getByRole("button", {name: "Reset view"}).click();
+    await page.getByRole("button", {name: "Top", exact: true}).click();
+    const top = await picture();
+    await page.getByRole("button", {name: "Front", exact: true}).click();
+    const front = await picture();
+    if (top === front) throw new Error("Camera preset did not change the view");
+    await page.getByRole("button", {name: "Edges", exact: true}).click();
+    const smooth = await picture();
+    if (front === smooth) throw new Error("Edge toggle did not change the view");
+    await canvas.press("Shift+ArrowRight");
+    const panned = await picture();
+    if (smooth === panned) throw new Error("Shift + arrow did not pan the view");
+    await page.getByRole("button", {name: "Expand preview"}).click();
+    await page.getByRole("dialog").waitFor();
+    if ((await canvas.boundingBox()).height <= height) throw new Error("Preview did not expand");
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({state: "hidden"});
+    if (panned !== await picture()) throw new Error("Camera changed when leaving the expanded preview");
+
     const dropWasAccepted = await page.evaluate(async () => {
       const file = await (await fetch("./samples/block.stl")).blob();
       const dataTransfer = new DataTransfer();
@@ -82,8 +105,14 @@ async (page) => {
     if (!await page.getByRole("button", {name: "Convert to STEP"}).isEnabled()) {
       throw new Error("The selected sample cannot be converted again");
     }
+    await page.getByRole("button", {name: "Remove file"}).click();
+    await page.locator("#drop-title").waitFor();
+    if (await page.locator("#convert").isEnabled() || await download.isVisible()) {
+      throw new Error("Removing the mesh retained a conversion action");
+    }
     return "Mobile layout, input and result previews, keyboard orbit, drag and drop, flange sample, and STEP download passed.";
   } finally {
+    await canvasOnly.dispose();
     if (initialSize) await page.setViewportSize(initialSize);
   }
 }
