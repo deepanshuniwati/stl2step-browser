@@ -151,38 +151,20 @@ fn sharp_vertex_flags(source: &Triangulation) -> Option<Vec<VertexFlags>> {
             [0.0; 3]
         });
     }
-    let mut edges: Vec<(u64, u32)> = Vec::with_capacity(source.triangles.len() * 3);
-    for (face, triangle) in source.triangles.iter().enumerate() {
-        for step in 0..3 {
-            let a = triangle[step];
-            let b = triangle[(step + 1) % 3];
-            let key = (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
-            edges.push((key, face as u32));
-        }
-    }
-    edges.sort_unstable();
+    let edges = crate::edge_rows::EdgeRows::new(source.positions.len(), &source.triangles);
     let mut flags = vec![VertexFlags::EMPTY; source.positions.len()];
     let mut locked = 0usize;
-    let mut index = 0usize;
-    while index < edges.len() {
-        let key = edges[index].0;
-        let start = index;
-        while index < edges.len() && edges[index].0 == key {
-            index += 1;
-        }
-        let owners = &edges[start..index];
-        let sharp = if owners.len() == 2 {
-            let first = normals[owners[0].1 as usize];
-            let second = normals[owners[1].1 as usize];
+    for (a, b, owners) in edges.groups() {
+        let sharp = if let [left, right] = owners {
+            let first = normals[left.face()];
+            let second = normals[right.face()];
             let dot = first[0] * second[0] + first[1] * second[1] + first[2] * second[2];
             dot < SHARP_COS
         } else {
             true
         };
         if sharp {
-            let a = (key >> 32) as usize;
-            let b = (key & 0xffff_ffff) as usize;
-            for vertex in [a, b] {
+            for vertex in [a as usize, b as usize] {
                 if flags[vertex] == VertexFlags::EMPTY {
                     flags[vertex] = VertexFlags::LOCK;
                     locked += 1;
@@ -241,6 +223,7 @@ pub(super) fn verify(
     let [shape] = read.solids.as_slice() else {
         return Err("step_readback");
     };
+    progress("checking STEP topology and volume");
     let stage = Instant::now();
     let tessellated = triangulate(read.document.model(), shape, Deflection::default(), tol);
     let checked = tessellated.as_ref().is_ok_and(|surface| {

@@ -84,6 +84,9 @@ async (page) => {
   await convert.click();
   await status.filter({hasText: /Simplifying dense mesh/}).waitFor({timeout: 60_000});
   await page.locator("#preview-stage-status").filter({hasText: /Simplifying dense mesh/}).waitFor();
+  if (await page.locator('#conversion-progress [aria-current="step"]').textContent() !== "Rebuild") {
+    throw new Error("Simplification should show the rebuild phase");
+  }
   await page.waitForFunction(() => {
     const clock = document.querySelector("#elapsed");
     return clock?.checkVisibility() && clock.textContent !== "0:00 elapsed";

@@ -7,6 +7,7 @@
 //! sweeps and fitted B-spline patches, the reverse-engineering step this
 //! browser build needs.
 
+mod edge_rows;
 pub mod fidelity;
 mod guarded_facets;
 mod repair;
@@ -189,34 +190,16 @@ fn closed_topology(mesh: &Triangulation) -> Option<MeshTopology> {
     if mesh.triangles.is_empty() {
         return None;
     }
-    let mut edges = Vec::with_capacity(mesh.triangles.len() * 3);
-    for (face, triangle) in mesh.triangles.iter().enumerate() {
-        for (a, b) in [
-            (triangle[0], triangle[1]),
-            (triangle[1], triangle[2]),
-            (triangle[2], triangle[0]),
-        ] {
-            if a == b {
-                return None;
-            }
-            let key = (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
-            edges.push((key, 2 * face + usize::from(a > b)));
-        }
-    }
-    edges.sort_unstable();
+    let edges = edge_rows::EdgeRows::new(mesh.positions.len(), &mesh.triangles);
     let mut parents: Vec<_> = (0..mesh.triangles.len()).collect();
     let mut shells = parents.len();
-    let mut previous = None;
-    for pair in edges.chunks(2) {
-        let [(key, a), (next, b)] = pair else {
-            return None;
-        };
-        if key != next || previous == Some(*key) || (a ^ b) & 1 == 0 {
+    for (a, b, owners) in edges.groups() {
+        let [first, second] = owners else { return None };
+        if a == b || first.reversed() == second.reversed() {
             return None;
         }
-        previous = Some(*key);
-        let left = root(&mut parents, a / 2);
-        let right = root(&mut parents, b / 2);
+        let left = root(&mut parents, first.face());
+        let right = root(&mut parents, second.face());
         if left != right {
             parents[left.max(right)] = left.min(right);
             shells -= 1;
@@ -237,7 +220,8 @@ fn closed_topology(mesh: &Triangulation) -> Option<MeshTopology> {
         .iter()
         .filter(|&&shell| shell != usize::MAX)
         .count();
-    let euler = vertices as i64 - (edges.len() / 2) as i64 + mesh.triangles.len() as i64;
+    let euler =
+        vertices as i64 - (3 * mesh.triangles.len() / 2) as i64 + mesh.triangles.len() as i64;
     let twice_handles = 2 * shells as i64 - euler;
     (twice_handles >= 0 && twice_handles % 2 == 0).then_some(MeshTopology {
         shells,
@@ -270,35 +254,22 @@ fn sharp_edge_components(mesh: &Triangulation) -> Option<usize> {
             [0.0; 3]
         });
     }
-    let mut edges = Vec::with_capacity(mesh.triangles.len() * 3);
-    for (face, triangle) in mesh.triangles.iter().enumerate() {
-        for step in 0..3 {
-            let a = triangle[step];
-            let b = triangle[(step + 1) % 3];
-            if a == b {
-                return None;
-            }
-            let key = (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
-            edges.push((key, face));
-        }
-    }
-    edges.sort_unstable();
+    let edges = edge_rows::EdgeRows::new(mesh.positions.len(), &mesh.triangles);
     let mut parents: Vec<usize> = (0..mesh.triangles.len()).collect();
-    for pair in edges.chunks(2) {
-        let [(key, left), (next, right)] = pair else {
-            return None;
-        };
-        if key != next {
+    for (a, b, owners) in edges.groups() {
+        let [first, second] = owners else { return None };
+        if a == b {
             return None;
         }
-        let dot: f64 = normals[*left]
+        let (left, right) = (first.face(), second.face());
+        let dot: f64 = normals[left]
             .iter()
-            .zip(&normals[*right])
+            .zip(&normals[right])
             .map(|(x, y)| x * y)
             .sum();
         if dot >= COS_ONE_DEGREE {
-            let left_root = root(&mut parents, *left);
-            let right_root = root(&mut parents, *right);
+            let left_root = root(&mut parents, left);
+            let right_root = root(&mut parents, right);
             if left_root != right_root {
                 parents[left_root.max(right_root)] = left_root.min(right_root);
             }

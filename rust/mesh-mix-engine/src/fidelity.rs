@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use crate::edge_rows::EdgeRows;
 use ogeom::algo::PointDistance;
 use ogeom::core::Tolerances;
 use ogeom::doc::Document;
@@ -331,7 +332,7 @@ pub fn judge(
     // The source mesh is the same on both passes; its normals, BVH, local
     // curvature and noise measurements are built once and reused when the
     // finer recheck runs.
-    let source = match Source::new(&welded, tolerance, options.clean) {
+    let source = match Source::new(welded, tolerance, options.clean) {
         Ok(source) => source,
         Err(_) => return Verdict::unknown(tolerance),
     };
@@ -439,23 +440,20 @@ struct Source {
 }
 
 impl Source {
-    fn new(mesh: &Triangulation, tolerance: f64, clean: bool) -> Result<Self, String> {
-        let surface = Surface::new(mesh.positions.clone(), mesh.triangles.clone());
-        if surface.triangles.is_empty() {
-            return Err("the mesh has no triangles".into());
-        }
-        let bvh = Bvh::build(mesh).map_err(|error| error.to_string())?;
+    fn new(mut mesh: Triangulation, tolerance: f64, clean: bool) -> Result<Self, String> {
+        // Orient after welding so the normal check respects inward cavity
+        // walls. Flipping a triangle preserves its undirected incidence and
+        // face ID, so curvature and noise can reuse these same rows.
+        let edges = EdgeRows::new(mesh.positions.len(), &mesh.triangles);
+        crate::repair::orient_with_edges(&mut mesh, &edges);
+        let bvh = Bvh::build(&mesh).map_err(|error| error.to_string())?;
+        let surface = Surface::new(mesh.positions, mesh.triangles);
         // The mesh's own coarseness where each triangle is: a true curved
         // surface may stand off a big flat triangle by that triangle's sag.
-        let local_dev = if clean {
-            vec![0.0; surface.triangles.len()]
+        let (local_dev, deflection) = if clean {
+            (vec![0.0; surface.triangles.len()], 0.0)
         } else {
-            local_deflection(&surface)
-        };
-        let deflection = if clean {
-            0.0
-        } else {
-            mesh_deflection(&surface)
+            deflections(&surface, &edges)
         };
         // A mesh with no measurable curvature has nothing for the quadric fit
         // to find; skipping it keeps a dense box or plate cheap. A scan's
@@ -463,7 +461,7 @@ impl Source {
         let noise = if clean || deflection <= tolerance * 0.1 {
             0.0
         } else {
-            mesh_noise(&surface)
+            mesh_noise(&surface, &edges)
         };
         let thin = thin_share(&surface, noise);
         let mesh_kind = if noise > 0.5 * tolerance || thin > WRONG_WAY_MAX {
@@ -804,11 +802,6 @@ fn weld_mesh(mesh: &Triangulation, tolerance: f64) -> Triangulation {
     let mut out = Triangulation::new();
     out.positions = positions;
     out.triangles = triangles;
-    // An STL's triangles are not guaranteed to agree with their neighbours,
-    // and a hollow part's inner wall must face into the cavity, not outward
-    // like its outer wall. Distances do not care, but the direction check
-    // does: an unoriented mesh reports half of a hollow part as wrong way.
-    crate::repair::orient(&mut out);
     out
 }
 
@@ -1095,20 +1088,13 @@ fn diagonal(points: &[Point]) -> f64 {
     ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt()
 }
 
-fn mesh_deflection(surface: &Surface) -> f64 {
-    let mut edges: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
-    for (index, triangle) in surface.triangles.iter().enumerate() {
-        for edge in edges_of(*triangle) {
-            edges.entry(edge).or_default().push(index);
-        }
-    }
+fn deflections(surface: &Surface, edges: &EdgeRows) -> (Vec<f64>, f64) {
+    let mut local: Vec<f64> = vec![0.0; surface.triangles.len()];
     let mut values = Vec::new();
     let mut weights = Vec::new();
-    for ((a, b), owners) in edges {
-        if owners.len() != 2 {
-            continue;
-        }
-        let (first, second) = (owners[0], owners[1]);
+    for (a, b, owners) in edges.groups() {
+        let [left, right] = owners else { continue };
+        let (first, second) = (left.face(), right.face());
         let angle = angle_rad(surface.normals[first], surface.normals[second]);
         if !(angle > 1.0_f64.to_radians() && angle < 40.0_f64.to_radians()) {
             continue;
@@ -1119,35 +1105,34 @@ fn mesh_deflection(surface: &Surface) -> f64 {
         }
         let height =
             (2.0 * surface.areas[first] / length).min(2.0 * surface.areas[second] / length);
+        for owner in [first, second] {
+            let longest = longest_edge(surface, surface.triangles[owner]);
+            local[owner] = local[owner].max(longest * angle / 6.0);
+        }
         values.push(height * angle / 8.0);
         weights.push(length);
     }
-    weighted_percentile(&values, &weights, 95.0)
+    (local, weighted_percentile(&values, &weights, 95.0))
 }
 
-fn mesh_noise(surface: &Surface) -> f64 {
+fn mesh_noise(surface: &Surface, edges: &EdgeRows) -> f64 {
     if surface.triangles.len() < 50 {
         return 0.0;
     }
     let vertices = surface.points.len();
     let mut adjacency: Vec<Vec<u32>> = vec![Vec::new(); vertices];
-    let mut edge_owners: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
-    for (triangle_index, triangle) in surface.triangles.iter().enumerate() {
-        for edge in edges_of(*triangle) {
-            edge_owners.entry(edge).or_default().push(triangle_index);
-            adjacency[edge.0 as usize].push(edge.1);
-            adjacency[edge.1 as usize].push(edge.0);
-        }
-    }
-    for neighbours in &mut adjacency {
-        neighbours.sort_unstable();
-        neighbours.dedup();
-    }
     let sharp_cosine = 40.0_f64.to_radians().cos();
     let mut sharp = vec![false; vertices];
-    for ((a, b), owners) in edge_owners {
+    // Each edge occurs once, in lexicographic order, so every neighbour
+    // list is already ordered and unique for the welded mesh.
+    for (a, b, owners) in edges.groups() {
+        adjacency[a as usize].push(b);
+        adjacency[b as usize].push(a);
         let is_sharp = owners.len() != 2
-            || dot(surface.normals[owners[0]], surface.normals[owners[1]]) < sharp_cosine;
+            || dot(
+                surface.normals[owners[0].face()],
+                surface.normals[owners[1].face()],
+            ) < sharp_cosine;
         if is_sharp {
             sharp[a as usize] = true;
             sharp[b as usize] = true;
@@ -1387,35 +1372,6 @@ fn solve6(mut matrix: [[f64; 6]; 6], mut rhs: [f64; 6]) -> Option<[f64; 6]> {
     Some(rhs)
 }
 
-fn local_deflection(surface: &Surface) -> Vec<f64> {
-    let mut out: Vec<f64> = vec![0.0; surface.triangles.len()];
-    let mut edges: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
-    for (index, triangle) in surface.triangles.iter().enumerate() {
-        for edge in edges_of(*triangle) {
-            edges.entry(edge).or_default().push(index);
-        }
-    }
-    for ((a, b), owners) in edges {
-        if owners.len() != 2 {
-            continue;
-        }
-        let (first, second) = (owners[0], owners[1]);
-        let angle = angle_rad(surface.normals[first], surface.normals[second]);
-        if !(angle > 1.0_f64.to_radians() && angle < 40.0_f64.to_radians()) {
-            continue;
-        }
-        let length = distance(surface.points[a as usize], surface.points[b as usize]);
-        if length <= 0.0 {
-            continue;
-        }
-        for owner in [first, second] {
-            let longest = longest_edge(surface, surface.triangles[owner]);
-            out[owner] = out[owner].max(longest * angle / 6.0);
-        }
-    }
-    out
-}
-
 fn longest_edge(surface: &Surface, triangle: [u32; 3]) -> f64 {
     let a = surface.points[triangle[0] as usize];
     let b = surface.points[triangle[1] as usize];
@@ -1596,20 +1552,6 @@ fn max_index(values: &[f64]) -> usize {
 
 fn sort(values: &mut [f64]) {
     values.sort_by(f64::total_cmp);
-}
-
-fn edges_of(triangle: [u32; 3]) -> [(u32, u32); 3] {
-    let mut edges = [
-        (triangle[0], triangle[1]),
-        (triangle[1], triangle[2]),
-        (triangle[2], triangle[0]),
-    ];
-    for edge in &mut edges {
-        if edge.0 > edge.1 {
-            *edge = (edge.1, edge.0);
-        }
-    }
-    edges
 }
 
 fn angle_rad(a: [f64; 3], b: [f64; 3]) -> f64 {

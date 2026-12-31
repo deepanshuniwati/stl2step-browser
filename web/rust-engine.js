@@ -40,7 +40,7 @@ export class RustEngine {
 
   ensure() {
     if (!this.worker) {
-      this.worker = new Worker(new URL("./rust-worker.js?v=54", import.meta.url), {type: "module"});
+      this.worker = new Worker(new URL("./rust-worker.js?v=55", import.meta.url), {type: "module"});
     }
     return this.worker;
   }

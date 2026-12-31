@@ -5,48 +5,49 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#101311">
+  <meta name="theme-color" content="#101414">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; child-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>STL2STEP Browser</title>
   <link rel="icon" href="./favicon.png" type="image/png">
-  <link rel="stylesheet" href="./style.css?v=54">
-  <script src="./frame-guard.js?v=54"></script>
-  <script type="module" src="./app.js?v=54"></script>
+  <link rel="stylesheet" href="./style.css?v=55">
+  <script src="./frame-guard.js?v=55"></script>
+  <script type="module" src="./app.js?v=55"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="shell topbar-inner">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>STL<span>2</span>STEP</div>
-      <p class="privacy"><span aria-hidden="true"></span>Files stay on this device</p>
-      <a class="source" href="https://github.com/deepanshuniwati/stl2step-browser/tree/main">Source <span aria-hidden="true">↗</span></a>
+      <div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 22 7.5V17l-10 5-10-5V7.5L12 2Zm0 20v-10L2 7.5m10 4.5 10-4.5M7 5l10 5"/></svg>STL<span>2</span>STEP</div>
+      <p class="privacy"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h14v11H5Zm3 0V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>Files stay on this device</p>
+      <a class="source" href="https://github.com/deepanshuniwati/stl2step-browser/tree/main">GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
 
   <main class="shell">
     <div class="intro">
       <h1>STL <span aria-hidden="true">→</span><span class="sr-only"> to </span> STEP</h1>
-      <p>Convert a triangle mesh into a STEP solid for your CAD tools.</p>
+      <p>Turn a triangle mesh into a solid for CAD.</p>
     </div>
 
     <div class="workspace">
       <section class="panel converter" aria-labelledby="conversion-title">
         <div class="panel-heading">
-          <h2 id="conversion-title">Convert a mesh</h2>
-          <span class="format-tag" aria-label="Output format STEP">.STEP</span>
+          <h2 id="conversion-title">Input file</h2>
+          <button class="clear" id="clear-file" type="button" hidden>Remove file</button>
         </div>
 
         <div class="dropzone" id="dropzone">
           <input id="stl" type="file" accept=".stl" aria-label="Choose an STL file" aria-describedby="file-limit selected-file">
-          <span class="file-icon" aria-hidden="true"><span></span></span>
+          <span class="file-icon"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></svg></span>
           <span id="selected-file" class="file-name" hidden></span>
-          <span id="drop-title" class="drop-title">Drop an STL here</span>
-          <span class="file-action">or <span id="browse-label">choose a file</span></span>
+          <span id="drop-title" class="drop-title">Drop your STL here</span>
+          <span class="file-action">or <span id="browse-label">browse files</span></span>
           <span id="file-limit" class="file-limit">.STL <span aria-hidden="true">·</span> Up to 60 MB</span>
         </div>
 
         <div class="samples">
-          <button id="flange-sample" type="button">Try sample flange <span aria-hidden="true">↗</span></button>
-          <button id="sample" type="button">Try sample block</button>
+          <span>Try a sample</span>
+          <button id="flange-sample" type="button" aria-label="Try sample flange"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10c0-5 18-5 18 0v5c0 5-18 5-18 0zm0 0c0 5 18 5 18 0m-12 0a3 1.3 0 1 0 6 0 3 1.3 0 1 0-6 0"/></svg>Flange</button>
+          <button id="sample" type="button" aria-label="Try sample block"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 22 7.5V17l-10 5-10-5V7.5L12 2Zm0 20v-10L2 7.5m10 4.5 10-4.5M7 5l10 5"/></svg>Block</button>
         </div>
 
         <div class="unit-controls">
@@ -59,56 +60,70 @@
             <option value="10">Centimeters (cm)</option>
             <option value="25.4">Inches (in)</option>
           </select>
-          <p id="input-dimensions" class="input-dimensions" aria-live="polite">Dimensions appear after you choose a file.</p>
+          <p id="input-dimensions" class="input-dimensions" aria-live="polite">Choose the units used when the STL was saved.</p>
         </div>
 
         <div class="actions">
           <button id="convert" class="primary" type="button" disabled>Convert to STEP <span aria-hidden="true">→</span></button>
+          <a id="download" class="primary" hidden>Download STEP <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></a>
         </div>
-
+        <div id="conversion-progress" class="conversion-progress" hidden>
+          <ol class="phases" aria-label="Conversion stages">
+            <li>Read</li><li>Rebuild</li><li>Check &amp; export</li>
+          </ol>
+          <div>
+            <span id="preview-stage-status" aria-hidden="true"></span>
+            <span id="elapsed">0:00 elapsed</span>
+          </div>
+          <button id="cancel" class="secondary" type="button" hidden>Cancel</button>
+        </div>
         <div class="feedback" id="feedback" data-state="empty">
           <p id="status" role="status"></p>
-          <a id="download" class="primary" hidden>Download STEP <span aria-hidden="true">↓</span></a>
+          <p id="result-meta" hidden></p>
         </div>
       </section>
 
       <section id="preview-panel" class="panel preview-panel" aria-labelledby="preview-title">
         <div class="panel-heading">
-          <h2 id="preview-title">Mesh preview</h2>
-          <div class="preview-actions">
-            <div id="preview-mode" class="preview-mode" role="group" aria-label="Preview model" hidden>
-              <button id="preview-input" class="secondary" type="button" aria-pressed="true">Input</button>
-              <button id="preview-result" class="secondary" type="button" aria-pressed="false">Result</button>
-            </div>
-            <button id="preview-shaded" class="secondary" type="button" aria-pressed="false" hidden>Shaded view</button>
-            <button id="preview-reset" class="secondary" type="button">Reset view</button>
+          <h2 id="preview-title"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 22 7.5V17l-10 5-10-5V7.5L12 2Zm0 20v-10L2 7.5m10 4.5 10-4.5M7 5l10 5"/></svg>Model preview</h2>
+          <div id="preview-mode" class="preview-mode" role="group" aria-label="Preview model" hidden>
+            <button id="preview-input" type="button" aria-pressed="true">Input</button>
+            <button id="preview-result" type="button" aria-pressed="false">Result</button>
           </div>
-        </div>
-        <div id="conversion-progress" class="conversion-progress" hidden>
-          <span id="preview-stage-status" aria-hidden="true"></span>
-          <div class="progress" aria-hidden="true"><span></span></div>
-          <span id="elapsed">0:00 elapsed</span>
-          <button id="cancel" class="secondary" type="button" hidden>Cancel</button>
+          <button id="expand" type="button" aria-label="Expand preview" title="Expand preview"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
         </div>
         <div class="preview-stage">
           <canvas id="mesh-preview" tabindex="0" aria-label="Interactive mesh preview" aria-describedby="preview-controls"></canvas>
           <canvas id="preview" tabindex="0" aria-label="Interactive WebGPU mesh preview" aria-describedby="preview-controls"></canvas>
           <p id="preview-caption" class="preview-caption">Loading sample…</p>
           <div class="viewport-controls">
-            <p id="preview-controls" class="preview-controls">Drag to rotate<span class="wheel-tip"> · Scroll to zoom</span><span class="sr-only">. On the keyboard, use arrow keys to rotate, plus and minus to zoom, or Home to reset.</span></p>
-            <div class="zoom-controls">
-              <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
-              <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
-            </div>
+            <button id="preview-reset" type="button" aria-label="Reset view" title="Reset view (Home)"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button>
+            <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+            <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
           </div>
         </div>
+        <div class="view-tools">
+          <div class="presets" role="group" aria-label="Camera angle">
+            <button type="button" data-angle="iso" aria-label="Isometric view">Iso</button>
+            <button type="button" data-angle="top">Top</button>
+            <button type="button" data-angle="front">Front</button>
+            <button type="button" data-angle="right">Right</button>
+          </div>
+          <button id="edges" type="button" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20ZM7 12h10l-5 8Z"/></svg>Edges</button>
+          <button id="preview-shaded" type="button" aria-pressed="false" hidden>Shaded view</button>
+        </div>
         <div class="preview-footer">
-          <p id="gpu-stats" class="gpu-stats"></p>
-          <p id="gpu-status" class="gpu-status" role="note">Interactive STL preview</p>
+          <p id="preview-controls">Drag to rotate<span class="wheel-tip"> · Scroll to zoom</span><span class="pan-tip"> · Shift + drag to pan</span><span class="sr-only">. Use arrows to rotate, plus and minus to zoom, or Home to reset.</span></p>
+          <details>
+            <summary>Renderer details</summary>
+            <p id="gpu-stats" class="gpu-stats"></p>
+            <p id="gpu-status" class="gpu-status" role="note">Interactive STL preview</p>
+          </details>
         </div>
       </section>
     </div>
 
+    <dialog id="expanded-view" aria-label="Expanded model preview"></dialog>
     <footer class="footer">
       <details>
         <summary>File and export details</summary>
@@ -118,7 +133,7 @@
         <a href="../LICENSE">AGPL-3.0</a>
         <a href="../NOTICE.md">Attribution</a>
         <a href="../THIRD_PARTY_NOTICES.md">Dependencies</a>
-        <a href="https://github.com/deepanshuniwati/stl2step-browser/releases/tag/v1.5" aria-label="Release v1.5">v1.5</a>
+        <a href="https://github.com/deepanshuniwati/stl2step-browser/blob/main/README.md#151--2026-12-31" aria-label="Version 1.5.1 release notes">v1.5.1</a>
       </nav>
     </footer>
   </main>

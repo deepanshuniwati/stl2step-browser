@@ -7,6 +7,7 @@ async (page) => {
     null,
     {timeout: 120_000},
   );
+  await page.getByText("Renderer details", {exact: true}).click();
   const gpu = await page.locator("#gpu-status").innerText();
   const stats = await page.locator("#gpu-stats").innerText();
   if (!/WebGPU/.test(gpu)) throw new Error(gpu);

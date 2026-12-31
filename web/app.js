@@ -1,5 +1,5 @@
-import {setupGpuPreview} from "./gpu-preview.js?v=54";
-import {createMeshViewer, sampleTriangles} from "./mesh-preview.js?v=54";
+import {setupGpuPreview} from "./gpu-preview.js?v=55";
+import {createMeshViewer, sampleTriangles} from "./mesh-preview.js?v=55";
 
 const picker = document.querySelector("#stl");
 const units = document.querySelector("#input-units");
@@ -25,7 +25,16 @@ const previewInput = document.querySelector("#preview-input");
 const previewResult = document.querySelector("#preview-result");
 const shadedToggle = document.querySelector("#preview-shaded");
 const gpuStats = document.querySelector("#gpu-stats");
-const meshViewer = createMeshViewer(document.querySelector("#mesh-preview"));
+const clearButton = document.querySelector("#clear-file");
+const resultMeta = document.querySelector("#result-meta");
+const phases = progress.querySelectorAll("li");
+const expandButton = document.querySelector("#expand");
+const dialog = document.querySelector("#expanded-view");
+const edgeToggle = document.querySelector("#edges");
+const presets = document.querySelectorAll("[data-angle]");
+const meshViewer = createMeshViewer(document.querySelector("#mesh-preview"), (angle) => {
+  for (const button of presets) button.setAttribute("aria-pressed", String(button.dataset.angle === angle));
+});
 const maxBinaryStlBytes = 84 + 60 * 1_000_000;
 const format = new Intl.NumberFormat(undefined, {maximumFractionDigits: 6});
 
@@ -47,10 +56,11 @@ let startedAt;
 let elapsedTimer;
 
 function showFileName(name = "") {
+  clearButton.hidden = !name;
   selectedFile.hidden = !name;
   selectedFile.textContent = name;
   dropTitle.hidden = Boolean(name);
-  browseLabel.textContent = name ? "choose another file" : "choose a file";
+  browseLabel.textContent = name ? "choose another file" : "browse files";
 }
 
 function resetPreview(caption) {
@@ -70,24 +80,22 @@ function showMesh(bytes, caption) {
 
 function displayPreview(result, resetView = false) {
   showingResult = result;
-  const visible = meshViewer.show(result ? resultMesh : inputMesh, resetView);
+  meshViewer.show(result ? resultMesh : inputMesh?.mesh, resetView, result ? null : inputMesh?.points);
   previewInput.setAttribute("aria-pressed", String(!result));
   previewResult.setAttribute("aria-pressed", String(result));
-  previewCaption.textContent = result ? "STEP result · Tessellated preview" : inputCaption;
-  if (!result && !visible && !gpuMeshAvailable && inputMesh === null) {
-    previewCaption.textContent = "Interactive preview unavailable for this mesh";
-  }
   updateShadedPreview();
 }
 
 function showShadedPreview(shaded) {
   previewPanel.classList.toggle("has-gpu-mesh", shaded);
   shadedToggle.setAttribute("aria-pressed", String(shaded));
+  if (showingResult) previewCaption.textContent = "STEP result · Tessellated preview";
+  else if (!shaded && inputMesh === null) previewCaption.textContent = "Interactive preview unavailable for this mesh";
+  else previewCaption.textContent = inputCaption + (inputMesh?.sampled && !shaded ? " · Sampled preview" : "");
 }
 
 function setGpuMeshAvailable(available) {
   gpuMeshAvailable = available;
-  if (!showingResult && available) previewCaption.textContent = inputCaption;
   updateShadedPreview();
 }
 
@@ -120,6 +128,7 @@ function updateElapsed() {
 
 function setBusy(busy) {
   picker.disabled = busy;
+  clearButton.disabled = busy;
   units.disabled = busy;
   sampleButton.disabled = busy;
   flangeSample.disabled = busy;
@@ -139,6 +148,7 @@ function setBusy(busy) {
 }
 
 function updateConvertButton() {
+  convertButton.hidden = picker.disabled || Boolean(outputURL);
   convertButton.disabled = picker.disabled || Boolean(inspection) || !picker.files.length;
 }
 
@@ -147,15 +157,32 @@ function clearDownload() {
   outputURL = undefined;
   download.removeAttribute("href");
   download.hidden = true;
+  resultMeta.hidden = true;
+  updateConvertButton();
   resultMesh = undefined;
   previewMode.hidden = true;
   if (showingResult) displayPreview(false);
   window.meshMixLastResult = undefined;
 }
 
+// Stages can repeat if an analytic or reduced candidate fails its checks.
+// Show the active phase, never an estimated percentage or time remaining.
+function showStage(message, current) {
+  previewStageStatus.textContent = message;
+  phases.forEach((phase, index) => {
+    phase.classList.toggle("done", index < current);
+    if (index === current) phase.setAttribute("aria-current", "step");
+    else phase.removeAttribute("aria-current");
+  });
+}
+
+function setWorking(message, phase = 0) {
+  setStatus(message);
+  showStage(message, phase);
+}
+
 function setStatus(message, failed = false) {
   status.textContent = message;
-  if (picker.disabled && !failed) previewStageStatus.textContent = message;
   status.classList.toggle("error", failed);
   feedback.dataset.state = failed ? "error" : picker.disabled ? "working" : message ? "idle" : "empty";
 }
@@ -269,11 +296,21 @@ function showRustResult(data) {
   }
   const resultLabel = document.createElement("strong");
   resultLabel.textContent = label;
-  setStatus(` · ${faceSummary(report)}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³${hintNote}.` +
-    (detail ? ` ${detail}` : "") + repairSummary(report) + judgeSummary(report), warning);
+  setStatus(` · ${faceSummary(report)}. ${dimensions(report.spans)} mm overall · ${format.format(report.volume)} mm³${hintNote}.`, warning);
   status.prepend(resultLabel);
+  for (const note of [detail, repairSummary(report), judgeSummary(report)]) {
+    if (!note) continue;
+    const line = document.createElement("span");
+    line.textContent = " " + note.trim();
+    status.append(line);
+  }
   feedback.dataset.state = warning ? "warning" : "ready";
   offerDownload([data.step]);
+  const size = data.step.byteLength;
+  const fileSize = size >= 1e6 ? (size / 1e6).toFixed(2) + " MB" : Math.ceil(size / 1000) + " KB";
+  const elapsedSeconds = ((performance.now() - startedAt) / 1000).toFixed(2);
+  resultMeta.hidden = !Number.isFinite(size);
+  resultMeta.textContent = fileSize + " STEP · " + elapsedSeconds + " s elapsed";
   if (hasResultPreview) {
     resultMesh = data.preview;
     previewMode.hidden = false;
@@ -304,21 +341,23 @@ function rustTimeout(bytes) {
 
 async function convertRust(bytes, token, hint = null, scale = 1) {
   if (token !== runToken) throw new Error("Cancelled.");
-  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=54");
+  const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=55");
   if (token !== runToken) throw new Error("Cancelled.");
   const engine = takeIdleEngine();
   rustEngine = engine;
   try {
     const timeout = rustTimeout(bytes);
     if (estimatedTriangles(bytes) > 50_000) {
-      setStatus(`Converting a large STL (up to ${Math.round(timeout / 60_000)} min)…`);
+      setWorking(`Converting a large STL (up to ${Math.round(timeout / 60_000)} min)…`);
     }
     const data = await engine.convert(
       new Uint8Array(bytes),
       timeout,
       (stage) => {
         if (token !== runToken) return;
-        setStatus(`${stage.charAt(0).toUpperCase()}${stage.slice(1)}…`);
+        const checking = /against the mesh|STEP|measuring volume/.test(stage);
+        const phase = stage === "reading STL" ? 0 : checking ? 2 : 1;
+        setWorking(`${stage.charAt(0).toUpperCase()}${stage.slice(1)}…`, phase);
       },
       hint,
       scale,
@@ -343,6 +382,7 @@ function cancelCurrent() {
   clearDownload();
   setStatus("Cancelled. You can retry the same STL or choose another file.");
   setBusy(false);
+  if (dialog.open) dialog.close();
   if (picker.files.length) convertButton.focus();
 }
 
@@ -362,7 +402,7 @@ function showInputDimensions() {
   } else {
     inputDimensions.textContent = picker.files.length
       ? "Input dimensions unavailable for this STL."
-      : "Dimensions appear after you choose a file.";
+      : "Choose the units used when the STL was saved.";
   }
 }
 
@@ -381,7 +421,7 @@ async function inspectFile(file) {
     const bytes = await file.arrayBuffer();
     if (inspection !== request) return;
     showMesh(bytes, "Input mesh");
-    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=54");
+    const {takeIdleEngine, keepIdleEngine} = await import("./rust-engine.js?v=55");
     if (inspection !== request) return;
     const engine = takeIdleEngine();
     request.engine = engine;
@@ -408,7 +448,7 @@ async function run(getFile, scale = Number(units.value), sampleName = "") {
   const token = ++runToken;
   clearDownload();
   setBusy(true);
-  setStatus("Reading STL…");
+  setWorking("Reading STL…");
   try {
     const file = await getFile();
     if (token !== runToken) return;
@@ -423,14 +463,14 @@ async function run(getFile, scale = Number(units.value), sampleName = "") {
       showMesh(bytes, sampleName);
     }
     if (token !== runToken) return;
-    setStatus("Preparing mesh preview…");
+    setWorking("Preparing mesh preview…");
     const preview = await ensureGpuPreview();
     let hint = null;
     if (preview && token === runToken) {
       try {
         const selected = picker.files[0];
         const analysis = preview.load(bytes, file.name, scale,
-          () => token === runToken && picker.files[0] === selected);
+          () => token === runToken && picker.files[0] === selected && Number(units.value) === scale);
         if (token !== runToken) return;
         setGpuMeshAvailable(Boolean(analysis));
         hint = analysis?.hint ? JSON.stringify(analysis.hint) : null;
@@ -439,13 +479,15 @@ async function run(getFile, scale = Number(units.value), sampleName = "") {
       }
     }
     if (token !== runToken) return;
-    setStatus("Converting with the Rust/WASM engine…");
+    setWorking("Converting with the Rust/WASM engine…");
     const data = await convertRust(bytes, token, hint, scale);
     if (token !== runToken) return;
     showRustResult(data);
+    if (dialog.open) dialog.close();
   } catch (error) {
     if (token !== runToken || error.name === "RustEngineCancelled") return;
     setStatus(error.message, true);
+    if (dialog.open) dialog.close();
   } finally {
     if (token === runToken) setBusy(false);
   }
@@ -466,6 +508,12 @@ picker.addEventListener("change", () => {
     updateConvertButton();
     showSamplePreview();
   }
+});
+
+clearButton.addEventListener("click", () => {
+  picker.value = "";
+  picker.dispatchEvent(new Event("change"));
+  picker.focus();
 });
 
 function isFileDrag(event) {
@@ -542,6 +590,42 @@ async function zoomPreview(inward) {
     console.warn("GPU zoom failed.", error);
   }
 }
+
+for (const button of presets) {
+  button.addEventListener("click", () => meshViewer.preset(button.dataset.angle));
+}
+edgeToggle.addEventListener("click", () => {
+  const enabled = edgeToggle.getAttribute("aria-pressed") !== "true";
+  edgeToggle.setAttribute("aria-pressed", String(enabled));
+  meshViewer.edges(enabled);
+});
+
+function labelExpandButton(label) {
+  expandButton.title = label;
+  expandButton.setAttribute("aria-label", label);
+}
+
+expandButton.addEventListener("click", () => {
+  if (dialog.open) {
+    dialog.close();
+    return;
+  }
+  dialog.append(previewPanel);
+  previewPanel.append(progress);
+  previewStageStatus.removeAttribute("aria-hidden");
+  previewStageStatus.setAttribute("aria-live", "polite");
+  labelExpandButton("Close expanded preview");
+  dialog.showModal();
+  expandButton.focus();
+});
+dialog.addEventListener("close", () => {
+  feedback.before(progress);
+  previewStageStatus.removeAttribute("aria-live");
+  previewStageStatus.setAttribute("aria-hidden", "true");
+  document.querySelector(".workspace").append(previewPanel);
+  labelExpandButton("Expand preview");
+  expandButton.focus();
+});
 
 document.querySelector("#zoom-in").addEventListener("click", () => zoomPreview(true));
 document.querySelector("#zoom-out").addEventListener("click", () => zoomPreview(false));

@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use crate::edge_rows::EdgeRows;
 use ogeom::core::Tolerances;
 use ogeom::mesh::{Editable, Fairing, Fill, resolve_self_intersections, self_intersections};
 use ogeom::topo::Triangulation;
@@ -112,18 +113,12 @@ fn watertight(mesh: &Triangulation) -> bool {
 /// outward, a cavity inside it faces inward (as the native engine's
 /// `organise_bodies` does). Returns how many triangles moved.
 pub fn orient(mesh: &mut Triangulation) -> usize {
+    let edges = EdgeRows::new(mesh.positions.len(), &mesh.triangles);
+    orient_with_edges(mesh, &edges)
+}
+
+pub(super) fn orient_with_edges(mesh: &mut Triangulation, uses: &EdgeRows) -> usize {
     let count = mesh.triangles.len();
-    if count == 0 {
-        return 0;
-    }
-    let mut uses: HashMap<(u32, u32), Vec<(usize, bool)>> = HashMap::new();
-    for (index, triangle) in mesh.triangles.iter().enumerate() {
-        for k in 0..3 {
-            let (a, b) = (triangle[k], triangle[(k + 1) % 3]);
-            let key = (a.min(b), a.max(b));
-            uses.entry(key).or_default().push((index, a < b));
-        }
-    }
     let mut flip = vec![false; count];
     let mut seen = vec![false; count];
     let mut flipped = 0usize;
@@ -136,30 +131,21 @@ pub fn orient(mesh: &mut Triangulation) -> usize {
         while let Some(index) = queue.pop_front() {
             for k in 0..3 {
                 let (a, b) = (mesh.triangles[index][k], mesh.triangles[index][(k + 1) % 3]);
-                let key = (a.min(b), a.max(b));
-                let Some(members) = uses.get(&key) else {
+                let Some([left, right]) = uses.pair(a, b) else {
                     continue;
                 };
-                if members.len() != 2 {
-                    continue;
-                }
-                let here = members
-                    .iter()
-                    .find(|(member, _)| *member == index)
-                    .map(|&(_, forward)| forward)
-                    .unwrap_or(false);
-                let (other, forward) = members
-                    .iter()
-                    .find(|(member, _)| *member != index)
-                    .copied()
-                    .unwrap_or((index, here));
+                let other = if left.face() == index {
+                    right.face()
+                } else {
+                    left.face()
+                };
                 if other == index || seen[other] {
                     continue;
                 }
                 seen[other] = true;
                 // Across a manifold edge neighbours must run it in opposite
                 // directions. If they currently agree, the neighbour turns.
-                flip[other] = flip[index] ^ (here == forward);
+                flip[other] = flip[index] ^ (left.reversed() == right.reversed());
                 queue.push_back(other);
             }
         }
@@ -193,6 +179,7 @@ pub fn orient(mesh: &mut Triangulation) -> usize {
         let mut hi = [f64::NEG_INFINITY; 3];
         let mut queue = VecDeque::from([start]);
         component[start] = index;
+        let mut closed = true;
         while let Some(face) = queue.pop_front() {
             members.push(face);
             for corner in mesh.triangles[face] {
@@ -204,14 +191,12 @@ pub fn orient(mesh: &mut Triangulation) -> usize {
             }
             for k in 0..3 {
                 let (a, b) = (mesh.triangles[face][k], mesh.triangles[face][(k + 1) % 3]);
-                let key = (a.min(b), a.max(b));
-                let Some(edges) = uses.get(&key) else {
+                let Some(pair) = uses.pair(a, b) else {
+                    closed = false;
                     continue;
                 };
-                if edges.len() != 2 {
-                    continue;
-                }
-                for &(other, _) in edges {
+                for edge in pair {
+                    let other = edge.face();
                     if other != face && component[other] == usize::MAX {
                         component[other] = index;
                         queue.push_back(other);
@@ -219,13 +204,6 @@ pub fn orient(mesh: &mut Triangulation) -> usize {
                 }
             }
         }
-        let closed = members.iter().all(|&face| {
-            (0..3).all(|k| {
-                let (a, b) = (mesh.triangles[face][k], mesh.triangles[face][(k + 1) % 3]);
-                uses.get(&(a.min(b), a.max(b)))
-                    .is_some_and(|edges| edges.len() == 2)
-            })
-        });
         let volume = if closed {
             members
                 .iter()
